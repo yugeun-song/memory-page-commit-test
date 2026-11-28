@@ -15,8 +15,8 @@ Run `./build.sh -h` (`./build.ps1 -h` on Windows) to see which presets are avail
 |---|---|
 | `main.c` | 4 GiB lazy-allocation and force-commit test (`MemoryPageCommitTest`) |
 | `CMakeLists.txt`, `CMakePresets.json` | target configuration and presets |
-| `build.cmake`, `build.sh`, `build.ps1`, `cmake/` | shared CMake build driver, target probes, and flag tables (identical to `c-programming`) |
-| `scripts/` | `audit-binaries.py`, `check-column-limit.py` |
+| `build.cmake`, `build.sh`, `build.ps1`, `cmake/`, `containers/` | shared CMake build driver, target probes, flag tables, runners, and container images (identical to `c-programming`) |
+| `scripts/` | `audit-binaries.py`, `check-asm.py`, `check-column-limit.py`, `target-info.py` |
 
 Built binaries go to `bin/<preset>-<mode>/MemoryPageCommitTest` (`.exe` and `.pdb` on Windows) and intermediates to `build/<preset>/`.
 
@@ -27,6 +27,8 @@ Built binaries go to `bin/<preset>-<mode>/MemoryPageCommitTest` (`.exe` and `.pd
 ./build.sh release                # -O2, hardened, PIE, LTO
 ./build.sh x86_64-linux-clang     # select another preset
 ./build.sh index                  # compile_commands.json, tags, cscope.out
+./build.sh doctor                 # what each preset lacks here, with install commands
+./build.sh all CONTAINER=alpine   # build in an Alpine (musl) container; also debian, fedora
 ./build.sh -h                     # list all commands, variables, and host presets
 
 ./bin/x86_64-linux-gcc-debug/MemoryPageCommitTest
@@ -44,7 +46,7 @@ Compiles as GNU11 (`-std=gnu11`) with `-Wall -Wextra -pedantic -Wshadow -Wno-unu
 
 ### Commands
 
-`all`, `debug`, `sanitize`, `release`, `run`, `debugger`, `index`, `compdb`, `clean-index`, `clean`, `distclean`, `unused`, `format`, `format-check`, `check-column-limit`, `check-asm`, `check-agents`, `info`, `disasm`, `audit`, `check`, `tidy`, `clangd-check`, `list`, and `-h`. Once `index` writes `compile_commands.json`, later builds refresh it automatically when flags change.
+`all`, `debug`, `sanitize`, `release`, `run`, `debugger`, `index`, `compdb`, `clean-index`, `clean`, `distclean`, `unused`, `format`, `format-check`, `check-column-limit`, `check-asm`, `check-agents`, `info`, `disasm`, `audit`, `check`, `tidy`, `clangd-check`, `doctor`, `list`, and `-h`. A wrong argument ends with one `error:` line, a failed build ends with a `=> cause:` block, and a crash under `run` prints the signal and a gdb backtrace (through `qemu-<arch> -g` for `aarch64` and `riscv64`). The `c-programming` README describes these and `CONTAINER` in full. Once `index` writes `compile_commands.json`, later builds refresh it automatically when flags change.
 
 ## Verification
 

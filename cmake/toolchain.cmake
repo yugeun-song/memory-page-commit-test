@@ -108,13 +108,28 @@ elseif(toolchain_text MATCHES "invalid linker name|unable to execute command|can
         "the compiler cannot start a linker for ${toolchain_target}; install one, such as lld, "
         "or name it with LD=<name|path>"
     )
-elseif(toolchain_text MATCHES "crt1\\.o|crti\\.o|crtbegin|cannot find -lc|library -lc|-lgcc")
+elseif(toolchain_text MATCHES "crt1\\.o|crti\\.o|crtbegin|(cannot find|library) -lc[: \n]|-lgcc")
     string(CONCAT toolchain_cause
         "the C runtime start files or libraries of ${toolchain_target} are missing; install "
         "the C library of the target for this compiler, ${sysroot_hint}"
     )
+elseif(toolchain_output MATCHES "(cannot find|unable to find library) -l([A-Za-z0-9_+.-]+)")
+    string(CONCAT toolchain_cause
+        "the linker cannot find the library -l${CMAKE_MATCH_2} for ${toolchain_target}; check "
+        "LDFLAGS, or install that library for the target"
+    )
+elseif(toolchain_output MATCHES "cannot open ([^ :']+): [Nn]o such file")
+    string(CONCAT toolchain_cause
+        "the linker cannot find ${CMAKE_MATCH_1} of ${toolchain_target}; install the C library "
+        "of the target for this compiler, ${sysroot_hint}"
+    )
 else()
     set(toolchain_cause "${CMAKE_C_COMPILER} cannot build a small program")
+endif()
+# The doctor command of build.cmake runs this file as a script and reads the cause from there.
+if(DEFINED TOOLCHAIN_CAUSE_FILE)
+    file(WRITE "${TOOLCHAIN_CAUSE_FILE}" "${toolchain_cause}")
+    return()
 endif()
 list(JOIN toolchain_command " " toolchain_text)
 message(FATAL_ERROR

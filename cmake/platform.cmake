@@ -268,55 +268,53 @@ if(EXPECTED_PRESET AND NOT EXPECTED_PRESET STREQUAL TARGET_NAME)
     message(FATAL_ERROR "preset ${EXPECTED_PRESET} resolved to ${TARGET_NAME}")
 endif()
 
-# Tests of a Linux build for another architecture run under QEMU user mode, which finds the
-# dynamic loader and libraries of the target in its sysroot.
+# The runner of cmake/runner.cmake decides how the tests run: directly on a host of the same OS
+# and architecture, and under QEMU user mode for a Linux build of another architecture, which
+# finds the dynamic loader and libraries of the target in its sysroot.
+include("${CMAKE_CURRENT_LIST_DIR}/runner.cmake")
 cmake_host_system_information(RESULT host_arch QUERY OS_PLATFORM)
 if(host_arch MATCHES "^(amd64|AMD64|x64)$")
     set(host_arch x86_64)
 elseif(host_arch STREQUAL "arm64")
     set(host_arch aarch64)
 endif()
-if(NOT DEFINED CMAKE_CROSSCOMPILING_EMULATOR
-   AND TARGET_OS STREQUAL "linux"
-   AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux"
-   AND NOT TARGET_ARCH STREQUAL host_arch)
-    find_program(QEMU_USER qemu-${TARGET_ARCH})
-    set(emulator_sysroot "${CMAKE_SYSROOT}")
-    if(NOT emulator_sysroot)
-        execute_process(
-            COMMAND "${CMAKE_C_COMPILER}" -print-sysroot
-            OUTPUT_VARIABLE emulator_sysroot
-            OUTPUT_STRIP_TRAILING_WHITESPACE
-            ERROR_QUIET
-        )
-    endif()
-    if(QEMU_USER)
-        set(CMAKE_CROSSCOMPILING_EMULATOR "${QEMU_USER}" -cpu max)
-        if(emulator_sysroot)
-            list(APPEND CMAKE_CROSSCOMPILING_EMULATOR -L "${emulator_sysroot}")
-        endif()
-        list(JOIN CMAKE_CROSSCOMPILING_EMULATOR " " emulator_text)
-        report("test emulator" "${emulator_text}")
-    else()
-        report("test emulator"
-            "none, qemu-${TARGET_ARCH} not found, so check cannot run the tests"
-        )
-    endif()
+string(TOLOWER "${CMAKE_HOST_SYSTEM_NAME}" host_os)
+if(host_os STREQUAL "darwin")
+    set(host_os macos)
 endif()
-if(TARGET_OS STREQUAL "linux"
-   AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux"
-   AND TARGET_ARCH STREQUAL host_arch)
-    set(CAN_RUN_PROGRAMS TRUE)
-elseif(CMAKE_CROSSCOMPILING_EMULATOR)
-    set(CAN_RUN_PROGRAMS TRUE)
-elseif(TARGET_OS STREQUAL "windows" AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
-    set(CAN_RUN_PROGRAMS TRUE)
+set(runner_sysroot "${CMAKE_SYSROOT}")
+if(NOT runner_sysroot AND NOT TARGET_ARCH STREQUAL host_arch)
+    execute_process(
+        COMMAND "${CMAKE_C_COMPILER}" -print-sysroot
+        OUTPUT_VARIABLE runner_sysroot
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+endif()
+if(DEFINED CMAKE_CROSSCOMPILING_EMULATOR)
+    set(runner_KIND emulator)
+    set(runner_COMMAND "${CMAKE_CROSSCOMPILING_EMULATOR}")
+    set(runner_REASON "")
 else()
-    set(CAN_RUN_PROGRAMS FALSE)
+    select_runner(runner ${TARGET_ARCH} ${TARGET_OS} ${host_arch} ${host_os} "${runner_sysroot}")
 endif()
-# The run and debugger commands of build.cmake read these from the cache.
-set(RUN_ON_HOST ${CAN_RUN_PROGRAMS} CACHE INTERNAL "")
-set(RUN_EMULATOR "${CMAKE_CROSSCOMPILING_EMULATOR}" CACHE INTERNAL "")
+if(runner_KIND STREQUAL "qemu-user")
+    set(CMAKE_CROSSCOMPILING_EMULATOR ${runner_COMMAND})
+    list(JOIN CMAKE_CROSSCOMPILING_EMULATOR " " emulator_text)
+    report("test emulator" "${emulator_text}")
+elseif(runner_KIND STREQUAL "none")
+    report("test runner" "none, ${runner_REASON}, so check cannot run the tests")
+endif()
+if(runner_KIND STREQUAL "none")
+    set(CAN_RUN_PROGRAMS FALSE)
+else()
+    set(CAN_RUN_PROGRAMS TRUE)
+endif()
+# The run, debugger and check commands of build.cmake read these from the cache.
+set(RUN_KIND "${runner_KIND}" CACHE INTERNAL "")
+set(RUN_COMMAND "${runner_COMMAND}" CACHE INTERNAL "")
+set(RUN_SYSROOT "${runner_sysroot}" CACHE INTERNAL "")
+set(RUN_REASON "${runner_REASON}" CACHE INTERNAL "")
 
 set(isa_predicates "")
 if(TARGET_ARCH STREQUAL "x86_64")
