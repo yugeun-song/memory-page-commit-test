@@ -1,31 +1,126 @@
-# Visual Studio
+# Build output
+bin/
+build/
+*.a
+*.d
+*.o
+*.out
+*.so
+
+# The ctags configuration that *.d above would hide
+!.ctags.d/
+
+# Crash dumps
+core
+core.*
+*.core
+vgcore.*
+*.dmp
+*.stackdump
+
+# Debugger, profiler and tracer output
+.gdb_history
+gdb.txt
+peda-session-*.txt
+perf.data*
+flamegraph.svg
+gmon.out
+callgrind.out.*
+cachegrind.out.*
+drd.out.*
+helgrind.out.*
+massif.out.*
+valgrind.log
+valgrind-*.log
+*.vgresult
+strace.log
+strace.out
+*.strace
+ltrace.log
+ltrace.out
+*.ltrace
+uftrace.data*/
+
+# Editors, language servers and source indexes
+.cache/
+.vscode/
+compile_commands.json
+*.swp
+*.swo
+tags
+TAGS
+cscope.files
+cscope.in.out
+cscope.out
+cscope.po.out
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Visual Studio state, when it opens the root as a CMake folder
 .vs/
 x64/
 x86/
-# 가변적인 중간 폴더 (MemoryPa.***) 막기
-MemoryPa.*/
-# 모든 로그 및 빌드 캐시
-*.tlog
-*.log
-*.lastbuildstate
-*.recipe
-*.obj
-*.ilk
-*.pdb
 *.exe
+*.ilk
 *.iobj
 *.ipdb
+*.obj
+*.pdb
 *.suo
 *.user
 
-# Linux
-/bin/
-/build/
-compile_commands.json
-tags
-cscope.files
-cscope.out
-cscope.in.out
-cscope.po.out
-.cache/
-gmon.out
+# Logs and build caches
+*.lastbuildstate
+*.log
+*.recipe
+*.tlog
+
+# AI tool artifacts
+.agent/
+.agents/
+.aider*
+.augment/
+.claude/
+.cline/
+.codeium/
+.codex/
+.continue/
+.crush/
+.cursor/
+.devin/
+.factory/
+.gemini/
+.junie/
+.kiro/
+.mcp.json
+.opencode/
+.qwen/
+.roo/
+.roomodes
+.serena/
+.specstory/
+.windsurf/
+_agent/
+_agents/
+opencode.json
+opencode.jsonc
+.clinerules
+.cursorrules
+.github/copilot-instructions.md
+.github/instructions/
+.goosehints
+.hermes.md
+.roorules*
+.rules
+.windsurfrules
+AGENT.md
+AGENTS.local.md
+AGENTS.override.md
+CLAUDE.local.md
+CRUSH.local.md
+CRUSH.md
+HERMES.md
+QWEN.md
+WARP.md
