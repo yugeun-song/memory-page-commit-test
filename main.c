@@ -1,18 +1,18 @@
 #if defined(__linux__)
-# define _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
 #endif
 
 #if defined(_WIN64)
-# include <windows.h>
-# include <psapi.h>
-# pragma comment(lib, "psapi.lib")
+#include <windows.h>
+#include <psapi.h>
+#pragma comment(lib, "psapi.lib")
 #elif defined(__linux__)
-# include <fcntl.h>
-# include <sys/mman.h>
-# include <sys/types.h>
-# include <unistd.h>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/types.h>
+#include <unistd.h>
 #else
-# error "This project only supports x64 Windows and Linux."
+#error "This project only supports x64 Windows and Linux."
 #endif
 
 #include <stdio.h>
@@ -22,12 +22,14 @@
 
 static const size_t gs_resource_size = 1024ULL * 1024ULL * 1024ULL * 4ULL;
 
-static void print_error(const char *const message)
+static void print_error(const char *message)
 {
 #if defined(_WIN64)
     fprintf(stderr, "[ERROR] %s (Win32 Error Code: %lu)\n", message, GetLastError());
 #elif defined(__linux__)
     perror(message);
+#else
+#error "This project only supports x64 Windows and Linux."
 #endif
 }
 
@@ -36,25 +38,30 @@ static volatile unsigned char *allocate_pages(size_t size)
 #if defined(_WIN64)
     return VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
 #elif defined(__linux__)
-    void *const pages = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    void *pages = mmap(NULL, size, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (pages == MAP_FAILED) {
         return NULL;
     }
 
     return pages;
+#else
+#error "This project only supports x64 Windows and Linux."
 #endif
 }
 
-static void free_pages(volatile unsigned char *const mut_pages, size_t size)
+static void free_pages(volatile unsigned char *mut_pages, size_t size)
 {
 #if defined(_WIN64)
     VirtualFree((void *)mut_pages, 0, MEM_RELEASE);
 #elif defined(__linux__)
     munmap((void *)mut_pages, size);
+#else
+#error "This project only supports x64 Windows and Linux."
 #endif
 }
 
-static void print_physical_memory_usage(const char *const label)
+static void print_physical_memory_usage(const char *label)
 {
 #if defined(_WIN64)
     PROCESS_MEMORY_COUNTERS counters;
@@ -74,17 +81,19 @@ static void print_physical_memory_usage(const char *const label)
 
             buffer[count] = '\0';
             if (sscanf(buffer, "%*s %ld", &rss_pages) == 1) {
-                double rss_gib = (double)rss_pages * (double)sysconf(_SC_PAGESIZE) / GIB_SIZE;
+                double rss_gib = ((double)rss_pages * (double)sysconf(_SC_PAGESIZE)) / GIB_SIZE;
 
                 printf("[%s] Physical Memory Usage (RSS): %.4lf GB\n", label, rss_gib);
             }
         }
         close(fd);
     }
+#else
+#error "This project only supports x64 Windows and Linux."
 #endif /* defined(_WIN64) */
 }
 
-static void run_test(const char *const test_name, int should_touch_pages)
+static void run_test(const char *test_name, int should_touch_pages)
 {
     printf("\n--- Starting Test: %s ---\n", test_name);
     print_physical_memory_usage("Before Allocation");
@@ -109,8 +118,10 @@ static void run_test(const char *const test_name, int should_touch_pages)
     printf("[INFO] Sleeping for 2 seconds...\n");
 #if defined(_WIN64)
     Sleep(2000);
-#else
+#elif defined(__linux__)
     sleep(2);
+#else
+#error "This project only supports x64 Windows and Linux."
 #endif
 
     free_pages(large_data, gs_resource_size);
@@ -138,8 +149,10 @@ int main(void)
     printf("[INFO] Sleeping for 2 seconds...\n");
 #if defined(_WIN64)
     Sleep(2000);
-#else
+#elif defined(__linux__)
     sleep(2);
+#else
+#error "This project only supports x64 Windows and Linux."
 #endif
 
     free_pages(lazy_data, gs_resource_size);
