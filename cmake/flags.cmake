@@ -1,8 +1,16 @@
 include(CMakeCheckCompilerFlagCommonPatterns)
 check_compiler_flag_common_patterns(flag_fail_patterns)
+# The clang driver only warns about a link flag that the target ignores, and -Werror does not
+# reach the link step of a probe.
+list(APPEND flag_fail_patterns FAIL_REGEX "argument unused during compilation")
 
 set(gnu_strict -Werror)
-set(gnu_strict_link -Wl,--fatal-warnings)
+# lld-link takes MSVC options, so it ignores --fatal-warnings with a warning of its own.
+if(CMAKE_C_SIMULATE_ID STREQUAL "MSVC")
+    set(gnu_strict_link -Wl,-WX)
+else()
+    set(gnu_strict_link -Wl,--fatal-warnings)
+endif()
 set(gnu_common
     -Wall
     -Wextra
@@ -208,6 +216,52 @@ else()
     report("sanitize runtime"
         "${compiler_name} cannot link -fsanitize=${SANITIZE}, so the sanitize build is skipped"
     )
+endif()
+
+# Without the sanitizer runtime, the Sanitize configuration would build programs without
+# sanitizers. Every program depends on this target, which stops that build with the reason;
+# the other configurations run cmake -E true, because the Ninja generator on Windows cannot run
+# a custom target whose commands are all empty. A comma in a generator expression separates
+# arguments, so the text spells it $<COMMA>.
+if(NOT SANITIZE_OK)
+    string(CONCAT sanitize_refusal
+        "${compiler_name} cannot link -fsanitize=${SANITIZE}, so ${TARGET_NAME} has no "
+        "sanitize build in this environment"
+    )
+    string(REPLACE "," "$<COMMA>" sanitize_refusal "${sanitize_refusal}")
+    add_custom_target(sanitize_unsupported
+        COMMAND "${CMAKE_COMMAND}" -E "$<IF:$<CONFIG:Sanitize>,echo,true>"
+            "$<$<CONFIG:Sanitize>:${sanitize_refusal}>"
+        COMMAND "${CMAKE_COMMAND}" -E "$<IF:$<CONFIG:Sanitize>,false,true>"
+        VERBATIM
+    )
+endif()
+
+# A Windows program loads the dynamic AddressSanitizer runtime from its own directory or from
+# PATH, and clang keeps that runtime in its resource directory, which is on neither.
+set(SANITIZER_RUNTIMES "")
+string(REPLACE "," ";" sanitizer_list "${SANITIZE}")
+if(SANITIZE_OK AND TARGET_OS STREQUAL "windows" AND "address" IN_LIST sanitizer_list)
+    set(target_option "")
+    if(CMAKE_C_COMPILER_TARGET)
+        set(target_option "--target=${CMAKE_C_COMPILER_TARGET}")
+    endif()
+    execute_process(
+        COMMAND "${CMAKE_C_COMPILER}" ${target_option} -print-runtime-dir
+        OUTPUT_VARIABLE runtime_dir
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+    file(TO_CMAKE_PATH "${runtime_dir}" runtime_dir)
+    set(asan_runtime "${runtime_dir}/clang_rt.asan_dynamic-${TARGET_ARCH}.dll")
+    if(EXISTS "${asan_runtime}")
+        set(SANITIZER_RUNTIMES "${asan_runtime}")
+        report("sanitize runtime copy" "${asan_runtime} next to each program")
+    else()
+        report("sanitize runtime copy"
+            "none, ${asan_runtime} not found, so sanitize programs need it on PATH"
+        )
+    endif()
 endif()
 set(dropped ${gnu_common} ${gnu_optimized})
 foreach(flag IN LISTS common OPTIMIZED_FLAGS)

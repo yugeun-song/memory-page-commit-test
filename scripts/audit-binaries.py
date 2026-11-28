@@ -33,7 +33,7 @@ SANITIZER_SYMBOLS = {
 }
 GPROF_SYMBOLS = ('mcount', '__fentry__')
 NOT_PROGRAMS = ('programs.json', 'gmon.out')
-NOT_PROGRAM_SUFFIXES = ('.pdb', '.ilk', '.lib', '.exp', '.s', '.disasm', '.json')
+NOT_PROGRAM_SUFFIXES = ('.pdb', '.ilk', '.lib', '.exp', '.dll', '.s', '.disasm', '.json')
 
 
 def count_text(count, noun, plural=None):

@@ -4,6 +4,7 @@ foreach(policy CMP0137 CMP0138 CMP0174)
         cmake_policy(SET ${policy} NEW)
     endif()
 endforeach()
+include(cmake/toolchain.cmake)
 project(memory-page-commit-test C)
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
@@ -53,6 +54,20 @@ function(add_program path)
     )
     target_compile_options(${ARG_NAME} PRIVATE $<$<CONFIG:Debug,Sanitize>:${GPROF_FLAGS}>)
     target_link_options(${ARG_NAME} PRIVATE $<$<CONFIG:Debug,Sanitize>:${GPROF_FLAGS}>)
+    if(TARGET sanitize_unsupported)
+        add_dependencies(${ARG_NAME} sanitize_unsupported)
+    endif()
+    if(SANITIZER_RUNTIMES)
+        set(copy_runtimes
+            "${CMAKE_COMMAND}" -E copy_if_different ${SANITIZER_RUNTIMES}
+            "$<TARGET_FILE_DIR:${ARG_NAME}>"
+        )
+        add_custom_command(TARGET ${ARG_NAME} POST_BUILD
+            COMMAND "$<$<CONFIG:Sanitize>:${copy_runtimes}>"
+            COMMAND_EXPAND_LISTS
+            VERBATIM
+        )
+    endif()
     record_program("${ARG_NAME}")
     report("source" "${path} (${ARG_NAME})")
 endfunction()

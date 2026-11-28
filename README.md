@@ -44,7 +44,7 @@ Compiles as GNU11 (`-std=gnu11`) with `-Wall -Wextra -pedantic -Wshadow -Wno-unu
 
 ### Commands
 
-`all`, `debug`, `sanitize`, `release`, `index`, `compdb`, `clean-index`, `clean`, `distclean`, `format`, `format-check`, `check-column-limit`, `unused`, `tidy`, `clangd-check`, `audit`, `check`, `list`, `help` (`-h`). Once `index` writes `compile_commands.json`, later builds refresh it automatically when flags change.
+`all`, `debug`, `sanitize`, `release`, `run`, `debugger`, `index`, `compdb`, `clean-index`, `clean`, `distclean`, `unused`, `format`, `format-check`, `check-column-limit`, `check-asm`, `check-agents`, `info`, `disasm`, `audit`, `check`, `tidy`, `clangd-check`, `list`, and `-h`. Once `index` writes `compile_commands.json`, later builds refresh it automatically when flags change.
 
 ## Verification
 

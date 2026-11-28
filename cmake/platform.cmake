@@ -69,7 +69,8 @@ file(REAL_PATH "${CMAKE_C_COMPILER}" compiler_file)
 file(TIMESTAMP "${compiler_file}" compiler_stamp "%s")
 string(CONCAT toolchain_sig
     "${compiler_file} ${compiler_stamp} ${CMAKE_C_COMPILER_TARGET} ${CMAKE_SYSROOT} "
-    "${CMAKE_C_FLAGS} ${CMAKE_ASM_FLAGS} ${CMAKE_EXE_LINKER_FLAGS}"
+    "${CMAKE_C_FLAGS} ${CMAKE_ASM_FLAGS} ${CMAKE_EXE_LINKER_FLAGS} "
+    "${CMAKE_MSVC_RUNTIME_LIBRARY}"
 )
 string(MD5 toolchain_id "${toolchain_sig}")
 if(NOT toolchain_id STREQUAL "$CACHE{TOOLCHAIN_HASH}")
@@ -78,7 +79,7 @@ if(NOT toolchain_id STREQUAL "$CACHE{TOOLCHAIN_HASH}")
     endif()
     get_property(cached DIRECTORY PROPERTY CACHE_VARIABLES)
     set(probe_cache_regex
-        "^(ARCH_IS_|ISA_HAS_|ACCEPTS_|LINKS_|HAVE_|IS_|GCC_VERSION_MATCHES$|LTO_SUPPORTED$)"
+        "^(ARCH_IS_|OS_IS_|ISA_HAS_|ACCEPTS_|LINKS_|HAVE_|IS_|GCC_VERSION_MATCHES|LTO_SUPPORTED$)"
     )
     list(FILTER cached INCLUDE REGEX "${probe_cache_regex}")
     foreach(entry IN LISTS cached)
@@ -153,12 +154,16 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
         ERROR_QUIET
     )
     string(REGEX MATCH "^([0-9]+)\\.([0-9]+)" gcc_version "${gcc_version}")
-    set(gcc_version_probe
+    # Quoted arguments keep the semicolon of the source, which a list would take as a separator.
+    string(CONCAT gcc_version_probe
         "#if __GNUC__ != ${CMAKE_MATCH_1}+0 || __GNUC_MINOR__ != ${CMAKE_MATCH_2}+0\n"
         "#error\n#endif\nint main(void) { return 0; }"
     )
-    string(CONCAT gcc_version_probe ${gcc_version_probe})
-    check_c_source_compiles("${gcc_version_probe}" GCC_VERSION_MATCHES)
+    # The cached result is named after the probe, so a changed probe runs again.
+    string(MD5 probe_id "${gcc_version_probe}")
+    string(SUBSTRING "${probe_id}" 0 8 probe_id)
+    check_c_source_compiles("${gcc_version_probe}" GCC_VERSION_MATCHES_${probe_id})
+    set(GCC_VERSION_MATCHES "${GCC_VERSION_MATCHES_${probe_id}}")
 endif()
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND GCC_VERSION_MATCHES)
     set(TARGET_CC gcc)
@@ -203,6 +208,36 @@ list(LENGTH TARGET_ARCH arch_count)
 if(NOT arch_count EQUAL 1)
     list(JOIN SUPPORTED_ARCHES ", " arches_text)
     message(FATAL_ERROR "unsupported target architecture; this project targets ${arches_text}")
+endif()
+
+# A preset names the OS with CMAKE_SYSTEM_NAME, but a compiler such as a plain gcc builds for
+# its own OS whatever that variable says, so the predefined macros of the compiler decide.
+set(os_predicates
+    linux "defined(__linux__)"
+    freebsd "defined(__FreeBSD__)"
+    openbsd "defined(__OpenBSD__)"
+    netbsd "defined(__NetBSD__)"
+    macos "defined(__APPLE__)"
+    windows "defined(_WIN32)"
+)
+set(compiler_oses "")
+while(os_predicates)
+    list(POP_FRONT os_predicates os predicate)
+    set(os_probe "#if !(${predicate})\n#error\n#endif\nint main(void) { return 0; }")
+    check_c_source_compiles("${os_probe}" OS_IS_${os})
+    if(OS_IS_${os})
+        list(APPEND compiler_oses ${os})
+    endif()
+endwhile()
+if(NOT TARGET_OS IN_LIST compiler_oses)
+    set(oses_text "an OS that this project does not know")
+    if(compiler_oses)
+        list(JOIN compiler_oses ", " oses_text)
+    endif()
+    message(FATAL_ERROR
+        "this toolchain cannot build programs for ${TARGET_OS}: ${compiler_name} builds them "
+        "for ${oses_text}; name a compiler for ${TARGET_OS} with CC=<name|path>"
+    )
 endif()
 if(TARGET_OS STREQUAL "windows" AND NOT TARGET_ARCH STREQUAL "x86_64")
     message(FATAL_ERROR
@@ -279,6 +314,9 @@ elseif(TARGET_OS STREQUAL "windows" AND CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows
 else()
     set(CAN_RUN_PROGRAMS FALSE)
 endif()
+# The run and debugger commands of build.cmake read these from the cache.
+set(RUN_ON_HOST ${CAN_RUN_PROGRAMS} CACHE INTERNAL "")
+set(RUN_EMULATOR "${CMAKE_CROSSCOMPILING_EMULATOR}" CACHE INTERNAL "")
 
 set(isa_predicates "")
 if(TARGET_ARCH STREQUAL "x86_64")
@@ -368,3 +406,31 @@ report("target"
     "${TARGET_LIBC}, ${FLAG_SYNTAX} flag syntax, dialects ${dialects_shown}"
 )
 report("baseline ISA extensions" "${isa_shown}")
+
+# CMake leaves the implicit include directories of a clang with the MSVC ABI empty, so the file
+# API hands IDEs such as Visual Studio no system headers. The search list of clang fills them.
+if(TARGET_OS STREQUAL "windows" AND "${CMAKE_C_IMPLICIT_INCLUDE_DIRECTORIES}" STREQUAL "")
+    set(search_probe "${CMAKE_BINARY_DIR}/CMakeFiles/include-search.c")
+    file(WRITE "${search_probe}" "")
+    set(search_command "${CMAKE_C_COMPILER}")
+    if(CMAKE_C_COMPILER_TARGET)
+        list(APPEND search_command "--target=${CMAKE_C_COMPILER_TARGET}")
+    endif()
+    separate_arguments(search_flags NATIVE_COMMAND "${CMAKE_C_FLAGS}")
+    execute_process(
+        COMMAND ${search_command} ${search_flags} -E -v "${search_probe}"
+        OUTPUT_QUIET
+        ERROR_VARIABLE search_output
+    )
+    string(REGEX MATCH "search starts here:\n(.*)\nEnd of search list" ignored "${search_output}")
+    string(REPLACE "\n" ";" search_lines "${CMAKE_MATCH_1}")
+    set(search_dirs "")
+    foreach(line IN LISTS search_lines)
+        string(STRIP "${line}" line)
+        file(TO_CMAKE_PATH "${line}" line)
+        if(IS_DIRECTORY "${line}")
+            list(APPEND search_dirs "${line}")
+        endif()
+    endforeach()
+    set(CMAKE_C_IMPLICIT_INCLUDE_DIRECTORIES ${search_dirs})
+endif()

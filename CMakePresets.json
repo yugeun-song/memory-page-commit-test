@@ -13,7 +13,32 @@
         "CCC_OVERRIDE_OPTIONS": "#"
       },
       "cacheVariables": {
-        "EXPECTED_PRESET": "${presetName}"
+        "EXPECTED_PRESET": "${presetName}",
+        "SANITIZE": "address,undefined",
+        "ENABLE_LTO": {
+          "type": "BOOL",
+          "value": "ON"
+        },
+        "CMAKE_C_FLAGS": "",
+        "CMAKE_EXE_LINKER_FLAGS": "",
+        "CMAKE_SYSROOT": ""
+      },
+      "vendor": {
+        "microsoft.com/VisualStudioRemoteSettings/CMake/1.0": {
+          "copySourcesOptions": {
+            "exclusionList": [
+              ".vs",
+              ".git",
+              "out",
+              "build",
+              "bin"
+            ]
+          },
+          "rsyncCommandArgs": [
+            "-t",
+            "--delete"
+          ]
+        }
       }
     },
     {
@@ -29,7 +54,17 @@
       "hidden": true,
       "inherits": "base",
       "cacheVariables": {
-        "CMAKE_SYSTEM_NAME": "Windows"
+        "CMAKE_SYSTEM_NAME": "Windows",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL"
+      },
+      "architecture": {
+        "value": "unspecified",
+        "strategy": "external"
+      },
+      "vendor": {
+        "microsoft.com/VisualStudioSettings/CMake/1.0": {
+          "intelliSenseMode": "windows-clang-x64"
+        }
       }
     },
     {
@@ -94,8 +129,137 @@
       "cacheVariables": {
         "CMAKE_SYSTEM_PROCESSOR": "x86_64",
         "CMAKE_C_COMPILER": "clang",
-        "CMAKE_C_COMPILER_TARGET": "x86_64-pc-windows-msvc"
+        "CMAKE_C_COMPILER_TARGET": "x86_64-pc-windows-msvc",
+        "CMAKE_EXE_LINKER_FLAGS": "-fuse-ld=lld"
       }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "x86_64-linux-gcc-debug",
+      "displayName": "Debug",
+      "configurePreset": "x86_64-linux-gcc",
+      "configuration": "Debug"
+    },
+    {
+      "name": "x86_64-linux-gcc-sanitize",
+      "displayName": "Sanitize",
+      "configurePreset": "x86_64-linux-gcc",
+      "configuration": "Sanitize"
+    },
+    {
+      "name": "x86_64-linux-gcc-release",
+      "displayName": "Release",
+      "configurePreset": "x86_64-linux-gcc",
+      "configuration": "Release"
+    },
+    {
+      "name": "x86_64-linux-clang-debug",
+      "displayName": "Debug",
+      "configurePreset": "x86_64-linux-clang",
+      "configuration": "Debug"
+    },
+    {
+      "name": "x86_64-linux-clang-sanitize",
+      "displayName": "Sanitize",
+      "configurePreset": "x86_64-linux-clang",
+      "configuration": "Sanitize"
+    },
+    {
+      "name": "x86_64-linux-clang-release",
+      "displayName": "Release",
+      "configurePreset": "x86_64-linux-clang",
+      "configuration": "Release"
+    },
+    {
+      "name": "aarch64-linux-gcc-debug",
+      "displayName": "Debug",
+      "configurePreset": "aarch64-linux-gcc",
+      "configuration": "Debug"
+    },
+    {
+      "name": "aarch64-linux-gcc-sanitize",
+      "displayName": "Sanitize",
+      "configurePreset": "aarch64-linux-gcc",
+      "configuration": "Sanitize"
+    },
+    {
+      "name": "aarch64-linux-gcc-release",
+      "displayName": "Release",
+      "configurePreset": "aarch64-linux-gcc",
+      "configuration": "Release"
+    },
+    {
+      "name": "aarch64-linux-clang-debug",
+      "displayName": "Debug",
+      "configurePreset": "aarch64-linux-clang",
+      "configuration": "Debug"
+    },
+    {
+      "name": "aarch64-linux-clang-sanitize",
+      "displayName": "Sanitize",
+      "configurePreset": "aarch64-linux-clang",
+      "configuration": "Sanitize"
+    },
+    {
+      "name": "aarch64-linux-clang-release",
+      "displayName": "Release",
+      "configurePreset": "aarch64-linux-clang",
+      "configuration": "Release"
+    },
+    {
+      "name": "riscv64-linux-gcc-debug",
+      "displayName": "Debug",
+      "configurePreset": "riscv64-linux-gcc",
+      "configuration": "Debug"
+    },
+    {
+      "name": "riscv64-linux-gcc-sanitize",
+      "displayName": "Sanitize",
+      "configurePreset": "riscv64-linux-gcc",
+      "configuration": "Sanitize"
+    },
+    {
+      "name": "riscv64-linux-gcc-release",
+      "displayName": "Release",
+      "configurePreset": "riscv64-linux-gcc",
+      "configuration": "Release"
+    },
+    {
+      "name": "riscv64-linux-clang-debug",
+      "displayName": "Debug",
+      "configurePreset": "riscv64-linux-clang",
+      "configuration": "Debug"
+    },
+    {
+      "name": "riscv64-linux-clang-sanitize",
+      "displayName": "Sanitize",
+      "configurePreset": "riscv64-linux-clang",
+      "configuration": "Sanitize"
+    },
+    {
+      "name": "riscv64-linux-clang-release",
+      "displayName": "Release",
+      "configurePreset": "riscv64-linux-clang",
+      "configuration": "Release"
+    },
+    {
+      "name": "x86_64-windows-clang-debug",
+      "displayName": "Debug",
+      "configurePreset": "x86_64-windows-clang",
+      "configuration": "Debug"
+    },
+    {
+      "name": "x86_64-windows-clang-sanitize",
+      "displayName": "Sanitize",
+      "configurePreset": "x86_64-windows-clang",
+      "configuration": "Sanitize"
+    },
+    {
+      "name": "x86_64-windows-clang-release",
+      "displayName": "Release",
+      "configurePreset": "x86_64-windows-clang",
+      "configuration": "Release"
     }
   ]
 }
