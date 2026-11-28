@@ -846,6 +846,12 @@ function(configure_definitions out)
     endif()
     if(DEFINED arg_TRIPLE)
         list(APPEND definitions "-DCMAKE_C_COMPILER_TARGET=${arg_TRIPLE}")
+        # A project with assembly sources names the target of its ASM compiler in the presets;
+        # a C-only project does not, and CMake warns about a variable that it never reads.
+        preset_value(${preset} asm_target cacheVariables CMAKE_ASM_COMPILER_TARGET)
+        if(NOT asm_target STREQUAL "")
+            list(APPEND definitions "-DCMAKE_ASM_COMPILER_TARGET=${arg_TRIPLE}")
+        endif()
     endif()
 
     preset_value(${preset} c_flags cacheVariables CMAKE_C_FLAGS)
