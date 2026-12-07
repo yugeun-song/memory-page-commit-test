@@ -232,7 +232,10 @@ function(doctor_preset out name)
 
     # A clang build for another system takes the headers and libraries from a sysroot; a gcc
     # cross compiler has its own.
-    set(runner_sysroot "")
+    set(runner_sysroot "${sysroot}")
+    if(runner_sysroot STREQUAL "")
+        set(runner_sysroot "$ENV{SYSROOT}")
+    endif()
     if(NOT need_SYSROOT_PROBLEM STREQUAL "")
         # The sysroot of another system holds headers and libraries from an install of it.
         set(hint "")
@@ -251,7 +254,7 @@ function(doctor_preset out name)
     elseif(NOT need_SYSROOT STREQUAL "")
         set(runner_sysroot "${need_SYSROOT}")
         doctor_item(lines sysroot "${need_SYSROOT}")
-    elseif(compiler_path AND NOT is_native)
+    elseif(compiler_path AND NOT is_native AND runner_sysroot STREQUAL "")
         execute_process(
             COMMAND "${compiler_path}" -print-sysroot
             OUTPUT_VARIABLE runner_sysroot
@@ -296,13 +299,24 @@ function(doctor_preset out name)
         doctor_item(lines "C library" "not checked, because ${toolchain_problem}")
     endif()
 
-    select_runner(runner ${preset_arch} ${preset_os} ${host_arch} ${host_os_lower}
-        "${runner_sysroot}"
-    )
+    if(DEFINED qemu_sysroot)
+        set(runner_sysroot "${qemu_sysroot}")
+    endif()
+    if(DEFINED arg_RUNNER)
+        resolve_runner(runner "${arg_RUNNER}")
+    else()
+        set(runner_options "")
+        if(DEFINED arg_QEMU_USER AND preset_os STREQUAL "linux")
+            list(APPEND runner_options FORCE_QEMU)
+        endif()
+        select_runner(runner ${preset_arch} ${preset_os} ${host_arch} ${host_os_lower}
+            "${runner_sysroot}" ${runner_options}
+        )
+    endif()
     # The small program of the toolchain check shows whether the runner starts programs of
     # the toolchain; a windows program is left out, because its name lacks .exe.
     set(start_problem "")
-    if(NOT probe_program STREQUAL "" AND runner_KIND MATCHES "^(native|qemu-user)$"
+    if(NOT probe_program STREQUAL "" AND runner_KIND MATCHES "^(native|qemu-user|emulator)$"
        AND NOT preset_os STREQUAL "windows")
         execute_process(
             COMMAND ${runner_COMMAND} "${probe_program}"
@@ -340,13 +354,19 @@ function(doctor_preset out name)
         list(GET runner_COMMAND 0 qemu)
         get_filename_component(qemu "${qemu}" NAME)
         set(run_text "runs under ${qemu}")
-        cross_gdb(debugger ${preset_arch})
+        qemu_debugger(debugger ${preset_arch})
         if(debugger)
-            doctor_item(lines debugger "${debugger} (${GDB_ARCH_${preset_arch}})")
+            doctor_item(lines debugger "${debugger} (${preset_arch} through QEMU user mode)")
+        elseif(debugger_KIND STREQUAL "lldb")
+            doctor_item(lines debugger "missing: ${debugger_REASON}")
         else()
             install_text(hint ${preset_arch}_gdb "${preset_arch}" "set DEBUGGER=<name|path>")
             doctor_item(lines debugger "missing: ${debugger_REASON}" "${hint}")
         endif()
+    elseif(runner_KIND STREQUAL "emulator")
+        list(JOIN runner_COMMAND " " runner_text)
+        doctor_item(lines runner "${runner_text}" ${start_lines})
+        set(run_text "runs under ${runner_text}")
     elseif(runner_KIND STREQUAL "none")
         set(run_text "cannot run here")
         if(runner_REASON MATCHES "^qemu-")
@@ -354,6 +374,9 @@ function(doctor_preset out name)
             doctor_item(lines runner "missing: ${runner_REASON}" "${hint}")
         else()
             doctor_item(lines runner "none: ${runner_REASON}")
+        endif()
+        if(DEFINED arg_RUNNER)
+            set(problem "${runner_REASON}")
         endif()
     else()
         message(FATAL_ERROR "internal error: unknown runner '${runner_KIND}' of ${name}")

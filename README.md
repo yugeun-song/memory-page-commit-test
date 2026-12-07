@@ -15,8 +15,8 @@ Run `./build.sh -h` (`./build.ps1 -h` on Windows) to see which presets are avail
 |---|---|
 | `main.c` | 4 GiB lazy-allocation and force-commit test (`MemoryPageCommitTest`) |
 | `CMakeLists.txt`, `CMakePresets.json` | target configuration and presets |
-| `build.cmake`, `build.sh`, `build.ps1`, `cmake/`, `containers/` | shared CMake build driver, target probes, flag tables, runners, and container images (identical to `c-programming`) |
-| `scripts/` | `audit-binaries.py`, `check-asm.py`, `check-column-limit.py`, `target-info.py` |
+| `build.cmake`, `build.sh`, `build.ps1`, `cmake/`, `containers/` | CMake build driver, target probes, flag tables, runners, and container images shared with `c-programming` |
+| `scripts/` | binary audits, source checks, and the QEMU debugger launcher |
 
 Built binaries go to `bin/<preset>-<mode>/MemoryPageCommitTest` (`.exe` and `.pdb` on Windows) and intermediates to `build/<preset>/`.
 
@@ -47,6 +47,28 @@ Compiles as GNU11 (`-std=gnu11`) with `-Wall -Wextra -pedantic -Wshadow -Wno-unu
 ### Commands
 
 `all`, `debug`, `sanitize`, `release`, `run`, `debugger`, `index`, `compdb`, `clean-index`, `clean`, `distclean`, `unused`, `format`, `format-check`, `check-column-limit`, `check-asm`, `check-agents`, `info`, `disasm`, `audit`, `check`, `tidy`, `clangd-check`, `doctor`, `list`, and `-h`. A wrong argument ends with one `error:` line, a failed build ends with a `=> cause:` block, and a crash under `run` prints the signal and a gdb backtrace (through `qemu-<arch> -g` for `aarch64` and `riscv64`). The `c-programming` README describes these and `CONTAINER` in full. Once `index` writes `compile_commands.json`, later builds refresh it automatically when flags change.
+
+### Cross-architecture runs and debugging
+
+Use `doctor` to see whether the compiler, runtime and debugger are available for a
+preset. `debugger` builds the program and opens a debug session in one command.
+On a Linux host, it starts QEMU user mode automatically for a different CPU.
+
+```sh
+./build.sh doctor aarch64-linux-clang
+./build.sh debugger aarch64-linux-clang TARGET=MemoryPageCommitTest DEBUGGER=lldb
+```
+
+Set `QEMU_SYSROOT=<dir>` when the guest libraries are separate from the compiler
+sysroot. `QEMU_USER=on` also emulates a matching Linux CPU. `RUNNER=<command>` lets
+`run` use another launcher such as Wine. The project has no registered runtime
+tests, so `check` still builds the test without running it.
+
+To attach a debugger in a second terminal, use `GDB_SOCKET=<new path>` without
+`DEBUGGER`. The command prints the socket and the executable path. Break at `main`
+to inspect the program before it allocates pages. For measurements of physical
+memory on another architecture, run the program in the target OS, for example in
+a full-system guest with enough memory for the 4 GiB commit phase.
 
 ## Verification
 

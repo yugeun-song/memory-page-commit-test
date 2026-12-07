@@ -4,7 +4,7 @@
 # programs, and for build.cmake. It names one of these kinds:
 #   native     the host runs the programs directly
 #   qemu-user  qemu-<arch> in user mode runs them, with the loader and libraries of the sysroot
-#   emulator   CMAKE_CROSSCOMPILING_EMULATOR, which the user gave to the configure
+#   emulator   the user supplied a command prefix
 #   none       nothing here runs them; the reason says why
 # The functions below it serve the run, debugger and check commands of build.cmake, and each
 # dispatches on the kind. A new way to run programs, such as a virtual machine, adds its kind
@@ -15,9 +15,10 @@
 # <target_os> on a host of <host_arch> and <host_os>. The os names are lower case, with macos
 # for Darwin. <sysroot> holds the loader and libraries of the target for qemu-user.
 function(select_runner prefix target_arch target_os host_arch host_os sysroot)
+    cmake_parse_arguments(PARSE_ARGV 6 ARG "FORCE_QEMU" "" "")
     set(command "")
     set(reason "")
-    if(target_os STREQUAL host_os AND target_arch STREQUAL host_arch)
+    if(target_os STREQUAL host_os AND target_arch STREQUAL host_arch AND NOT ARG_FORCE_QEMU)
         set(kind native)
     elseif(target_os STREQUAL "linux" AND host_os STREQUAL "linux")
         find_program(qemu_user
@@ -46,6 +47,26 @@ function(select_runner prefix target_arch target_os host_arch host_os sysroot)
     set(${prefix}_KIND "${kind}" PARENT_SCOPE)
     set(${prefix}_COMMAND "${command}" PARENT_SCOPE)
     set(${prefix}_REASON "${reason}" PARENT_SCOPE)
+endfunction()
+
+function(resolve_runner prefix command_line)
+    separate_arguments(command NATIVE_COMMAND "${command_line}")
+    if(command)
+        list(POP_FRONT command launcher)
+        find_program(launcher_path "${launcher}" NO_CACHE)
+    endif()
+    if(launcher_path)
+        list(PREPEND command "${launcher_path}")
+        set(${prefix}_KIND emulator PARENT_SCOPE)
+        set(${prefix}_COMMAND "${command}" PARENT_SCOPE)
+        set(${prefix}_REASON "" PARENT_SCOPE)
+    else()
+        set(${prefix}_KIND none PARENT_SCOPE)
+        set(${prefix}_COMMAND "" PARENT_SCOPE)
+        set(${prefix}_REASON "RUNNER cannot start '${command_line}'; install or name its executable"
+            PARENT_SCOPE
+        )
+    endif()
 endfunction()
 
 # The rest serves build.cmake, which defines preset, preset_os, preset_arch, arg_DEBUGGER, and
@@ -120,6 +141,7 @@ function(cross_gdb out arch)
     endif()
     set(tried "")
     foreach(candidate IN LISTS candidates)
+        unset(gdb_path)
         find_program(gdb_path "${candidate}" NO_CACHE)
         if(NOT gdb_path)
             list(APPEND tried "${candidate} (not found)")
@@ -142,45 +164,43 @@ function(cross_gdb out arch)
     set(${out}_REASON "no gdb knows ${arch}: ${tried_text}" PARENT_SCOPE)
 endfunction()
 
-# Runs a program under qemu-user with its gdb stub on a Unix socket, attaches gdb to it, and
-# stops qemu when gdb ends. A socket in a private temporary directory, unlike a TCP port, is
-# free of port clashes and reachable by no other user or host. The arguments are the mode
-# (batch: run to the crash and print the backtrace; interactive: a gdb prompt), gdb, the
-# sysroot of the target, the program, and then the qemu command that runs the program. The
-# script holds no semicolon, because the command lists that carry it would split it there.
-set(QEMU_GDB_SCRIPT [=[
-set -u
-mode=$1 gdb=$2 sysroot=$3 program=$4 qemu=$5
-shift 5
-dir=$(mktemp -d)
-trap 'rm -rf "$dir"' EXIT
-socket=$dir/gdb.socket
-"$qemu" -g "$socket" "$@" &
-qemu_pid=$!
-waits=0
-while [ ! -S "$socket" ]
-do
-    if ! kill -0 "$qemu_pid" 2>/dev/null || [ "$waits" -ge 100 ]
-    then
-        echo "qemu did not open its gdb socket" >&2
-        exit 1
-    fi
-    sleep 0.1
-    waits=$((waits + 1))
-done
-unset DEBUGINFOD_URLS
-if [ "$mode" = batch ]
-then
-    "$gdb" -nx -batch -ex "set sysroot $sysroot" -ex "target remote $socket" -ex continue \
-        -ex bt "$program"
-else
-    "$gdb" -ex "set sysroot $sysroot" -ex "target remote $socket" "$program"
-fi
-status=$?
-kill "$qemu_pid" 2>/dev/null
-wait "$qemu_pid" 2>/dev/null
-exit $status
-]=])
+function(qemu_debugger out arch)
+    get_filename_component(requested "${arg_DEBUGGER}" NAME_WE)
+    if(requested MATCHES "^lldb(-[0-9]+)?$")
+        set(kind lldb)
+        native_debugger(client)
+        if(client)
+            execute_process(
+                COMMAND "${client}" --no-lldbinit --batch -o "platform select qemu-user"
+                RESULT_VARIABLE result
+                OUTPUT_QUIET
+                ERROR_QUIET
+                TIMEOUT 5
+            )
+            if(NOT result STREQUAL "0")
+                set(client_REASON "${client} needs the LLDB qemu-user platform plugin")
+                set(client "")
+            endif()
+        endif()
+    else()
+        set(kind gdb)
+        cross_gdb(client ${arch})
+    endif()
+    set(${out} "${client}" PARENT_SCOPE)
+    set(${out}_KIND "${kind}" PARENT_SCOPE)
+    set(${out}_REASON "${client_REASON}" PARENT_SCOPE)
+endfunction()
+
+function(qemu_debug_command out mode client socket program)
+    set(qemu_options ${run_command})
+    list(POP_FRONT qemu_options qemu)
+    set(${out}
+        sh "${ROOT_DIR}/scripts/qemu-debugger.sh" "${mode}" "client=${client}" "${preset_arch}"
+        "sysroot=${run_sysroot}" "socket=${socket}" "${program}" "${qemu}"
+        ${qemu_options} "${program}" ${ARGN}
+        PARENT_SCOPE
+    )
+endfunction()
 
 # The command that runs <program> with the arguments that follow it again, under a debugger
 # in batch mode, and prints the backtrace where it crashes. The program reads its input from
@@ -218,23 +238,19 @@ function(backtrace_command out program)
             set(text "gdb -nx -batch -ex '${gdb_run}' -ex bt --args ${program} ${args_text}")
         endif()
     elseif(run_kind STREQUAL "qemu-user")
-        cross_gdb(debugger ${preset_arch})
-        set(gdb_name "${debugger}")
-        if(NOT debugger)
+        qemu_debugger(debugger ${preset_arch})
+        if(debugger)
+            get_filename_component(debugger_name "${debugger}" NAME)
+            qemu_debug_command(command "${debugger_KIND}-batch" "${debugger}" ""
+                "${program}" ${program_args}
+            )
+        else()
             set(reason "${debugger_REASON}")
-            set(gdb_name gdb-multiarch)
+            set(debugger_name "")
         endif()
-        get_filename_component(debugger_name "${gdb_name}" NAME)
-        list(POP_FRONT run_command qemu)
-        set(command sh -c "${QEMU_GDB_SCRIPT}" sh batch "${debugger}" "${run_sysroot}"
-            "${program}" "${qemu}" ${run_command} "${program}" ${program_args}
-        )
-        set(qemu_words "${qemu}" -g /tmp/gdb.socket ${run_command} "${program}" ${program_args})
-        list(JOIN qemu_words " " qemu_text)
-        string(CONCAT text
-            "${qemu_text} & ${gdb_name} -nx -batch -ex 'set sysroot ${run_sysroot}' "
-            "-ex 'target remote /tmp/gdb.socket' -ex continue -ex bt ${program}"
-        )
+        file(RELATIVE_PATH program_rel "${ROOT_DIR}" "${program}")
+        string(REGEX REPLACE "^bin/[^/]+/" "" program_target "${program_rel}")
+        set(text "${BUILD_SCRIPT} debugger ${preset} TARGET=${program_target}")
     elseif(run_kind STREQUAL "emulator")
         list(JOIN run_command " " emulator_text)
         set(reason "the programs run under ${emulator_text}, which this script cannot debug")
@@ -284,7 +300,32 @@ endfunction()
 function(start_debugger program)
     set(program_args ${ARGN})
     file(RELATIVE_PATH program_rel "${ROOT_DIR}" "${program}")
-    if(run_kind STREQUAL "native")
+    if(DEFINED arg_GDB_SOCKET)
+        select_runner(stub ${preset_arch} ${preset_os} ${host_arch} ${host_os_lower}
+            "${run_sysroot}" FORCE_QEMU
+        )
+        if(NOT stub_KIND STREQUAL "qemu-user")
+            fail("debugger: ${stub_REASON}")
+        endif()
+        get_filename_component(socket "${arg_GDB_SOCKET}" ABSOLUTE BASE_DIR "${ROOT_DIR}")
+        get_filename_component(socket_dir "${socket}" DIRECTORY)
+        if(NOT IS_DIRECTORY "${socket_dir}" OR socket MATCHES "[,%;]")
+            fail("GDB_SOCKET needs a new socket path in an existing directory: '${socket}'")
+        endif()
+        if(EXISTS "${socket}" OR IS_SYMLINK "${socket}")
+            fail("GDB_SOCKET path already exists: '${socket}'")
+        endif()
+        set(run_command "${stub_COMMAND}")
+        qemu_debug_command(debugger_command external "" "${socket}" "${program}" ${program_args})
+        set(detach "")
+        set(debugger_name "QEMU")
+        say("debugger: waiting on ${socket} for ${program_rel}")
+        say("debugger: open the program in GDB or LLDB in another terminal")
+        echo_line("   GDB:  target remote ${socket}")
+        echo_line("   LLDB: process connect -p gdb-remote unix-connect://${socket}")
+        echo_line("   In LLDB, set platform.plugin.qemu-user.architecture to ${preset_arch}")
+        echo_line("   and select platform qemu-user before loading the executable.")
+    elseif(run_kind STREQUAL "native")
         native_debugger(debugger)
         if(NOT debugger)
             fail("debugger: ${debugger_REASON}")
@@ -308,21 +349,20 @@ function(start_debugger program)
         endif()
         say("debugger: ${debugger_kind} on ${program_rel} ${arg_ARGS}")
     elseif(run_kind STREQUAL "qemu-user")
-        cross_gdb(debugger ${preset_arch})
+        qemu_debugger(debugger ${preset_arch})
         if(NOT debugger)
             fail("debugger: ${debugger_REASON}")
         endif()
-        set(qemu_command ${run_command})
-        list(POP_FRONT qemu_command qemu)
-        set(detach "")
-        set(debugger_command sh -c "${QEMU_GDB_SCRIPT}" sh interactive "${debugger}"
-            "${run_sysroot}" "${program}" "${qemu}" ${qemu_command} "${program}" ${program_args}
+        qemu_debug_command(debugger_command "${debugger_KIND}" "${debugger}" ""
+            "${program}" ${program_args}
         )
+        set(detach "")
+        list(GET run_command 0 qemu)
         get_filename_component(qemu_name "${qemu}" NAME)
         get_filename_component(debugger_name "${debugger}" NAME)
         string(STRIP "${program_rel} ${arg_ARGS}" program_text)
-        say("debugger: ${debugger_name} on ${program_text} under ${qemu_name} -g")
-        say("debugger: the program waits at its entry point; 'continue' runs it")
+        say("debugger: ${debugger_name} on ${program_text} under ${qemu_name}")
+        say("debugger: the program is stopped at startup; break at main, then continue")
     elseif(run_kind STREQUAL "emulator")
         list(JOIN run_command " " emulator_text)
         fail("debugger: ${preset} programs run under ${emulator_text}, which gdb cannot reach here")

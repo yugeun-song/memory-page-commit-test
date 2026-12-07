@@ -112,6 +112,10 @@ set(VARIABLES
     TARGET
     ARGS
     DEBUGGER
+    RUNNER
+    QEMU_USER
+    QEMU_SYSROOT
+    GDB_SOCKET
     JOBS
     WSL
     WSL_DIR
@@ -156,7 +160,7 @@ commands:
   sanitize      the debug flags plus -fsanitize=SANITIZE
   release       -O2, hardened, PIE, link-time optimization (LTO)
   run           build the PROFILE build of TARGET and run it with ARGS
-  debugger      build the PROFILE build of TARGET and start DEBUGGER on it with ARGS
+  debugger      build TARGET and start the debugger, or wait for an external client
   index         compile_commands.json with the PROFILE flags, tags and cscope.out
   compdb        compile_commands.json only (tags and cscope make the other two)
   clean-index   remove compile_commands.json, tags and cscope.*
@@ -201,7 +205,13 @@ else the choice of the toolchain):
   WINSDK_VERSION=<ver>   windows: Windows SDK version
   TARGET=<dir>/<name>    the one program for the build commands, check, run and debugger
   ARGS=<arguments>       arguments of the program for run and debugger
-  DEBUGGER=<name|path>   debugger for debugger (gdb; lldb for macos; Visual Studio for windows)
+  DEBUGGER=<name|path>   debugger (GDB on Unix, LLDB on macOS, Visual Studio on Windows);
+                         set DEBUGGER=lldb to use LLDB with QEMU user mode
+  RUNNER=<command>      prefix for run and registered tests of check, for example wine;
+                         receives the executable and its arguments as separate words
+  QEMU_USER=on          use QEMU for Linux programs even when the CPU matches the host
+  QEMU_SYSROOT=<dir>    locate the guest loader and libraries separately from SYSROOT
+  GDB_SOCKET=<path>     debugger: start QEMU user mode and wait on a new Unix socket
   JOBS=<n>               parallel build jobs, and parallel tests of check (Ninja's default)
   WSL[=<distro>]         on windows, copy the sources into WSL and run the commands there
                          (the default distribution)
@@ -267,6 +277,25 @@ set(EXAMPLE_TARGET "<dir>/<name>")
 if(example_programs)
     list(GET example_programs 0 EXAMPLE_TARGET)
 endif()
+if("std/hello_world" IN_LIST example_programs)
+    set(EXAMPLE_TARGET std/hello_world)
+endif()
+set(start_here [=[
+
+Start here:
+  @BUILD_SCRIPT@ doctor
+                Check the compiler, C runtime, runner and debugger.
+  @BUILD_SCRIPT@ list
+                Find the executable name to pass to TARGET.
+  @BUILD_SCRIPT@ check
+                Configure and build all linkable modes. Run registered tests when possible.
+  @BUILD_SCRIPT@ debugger TARGET=@EXAMPLE_TARGET@
+                Build and open a debugger. Cross-CPU Linux builds start QEMU automatically.
+  @BUILD_SCRIPT@ debugger TARGET=@EXAMPLE_TARGET@ DEBUGGER=lldb QEMU_USER=on
+                On Linux, build, start QEMU, and connect LLDB in this terminal.
+]=])
+string(CONFIGURE "${start_here}" start_here @ONLY)
+string(APPEND usage "${start_here}")
 
 # The help page of a run in WSL: the copy, and the presets as this distribution sees them.
 if(DEFINED WSL_ORIGIN)
@@ -665,6 +694,41 @@ endif()
 set(preset_arch "${CMAKE_MATCH_1}")
 set(preset_os "${CMAKE_MATCH_2}")
 set(preset_cc "${CMAKE_MATCH_3}")
+if(DEFINED arg_RUNNER)
+    if(NOT ("run" IN_LIST commands OR "check" IN_LIST commands OR "doctor" IN_LIST commands))
+        fail("RUNNER needs run, check, or doctor")
+    endif()
+    if(DEFINED arg_QEMU_USER)
+        fail("choose RUNNER or QEMU_USER for program execution")
+    endif()
+endif()
+if(DEFINED arg_QEMU_USER)
+    if(NOT arg_QEMU_USER STREQUAL "on")
+        fail("QEMU_USER takes on, got '${arg_QEMU_USER}'")
+    endif()
+    if(NOT ("run" IN_LIST commands OR "check" IN_LIST commands OR "debugger" IN_LIST commands
+           OR "doctor" IN_LIST commands))
+        fail("QEMU_USER needs run, check, debugger, or doctor")
+    endif()
+endif()
+if(DEFINED arg_GDB_SOCKET)
+    if(NOT "debugger" IN_LIST commands OR DEFINED arg_DEBUGGER)
+        fail("use GDB_SOCKET with debugger and choose the client in a second terminal")
+    endif()
+endif()
+if((DEFINED arg_QEMU_USER OR DEFINED arg_GDB_SOCKET)
+   AND NOT (preset_os STREQUAL "linux" AND host_os_lower STREQUAL "linux"))
+    fail("QEMU user-mode options require a Linux host and a Linux preset")
+endif()
+if(DEFINED arg_QEMU_SYSROOT)
+    if(NOT preset_os STREQUAL "linux")
+        fail("QEMU_SYSROOT requires a Linux preset")
+    endif()
+    get_filename_component(qemu_sysroot "${arg_QEMU_SYSROOT}" ABSOLUTE BASE_DIR "${ROOT_DIR}")
+    if(NOT IS_DIRECTORY "${qemu_sysroot}")
+        fail("QEMU_SYSROOT '${qemu_sysroot}' is not an existing directory")
+    endif()
+endif()
 # The environment of sanitize programs that check and run start. Windows has no LeakSanitizer,
 # and AddressSanitizer there stops at detect_leaks.
 set(sanitizer_options UBSAN_OPTIONS print_stacktrace=1)
@@ -823,6 +887,12 @@ endfunction()
 # returns to the value of the preset.
 function(configure_definitions out)
     set(definitions "-DSANITIZE=${sanitize}" "-DENABLE_LTO=${lto}")
+    string(REPLACE ";" "\\;" runner_spec "${arg_RUNNER}")
+    list(APPEND definitions
+        "-DPROJECT_RUNNER=${runner_spec}"
+        "-DPROJECT_QEMU_USER=${arg_QEMU_USER}"
+        "-DPROJECT_QEMU_SYSROOT=${qemu_sysroot}"
+    )
 
     preset_value(${preset} preset_compiler cacheVariables CMAKE_C_COMPILER)
     set(compiler "")
@@ -882,8 +952,12 @@ function(configure_definitions out)
             endif()
         endwhile()
         list(APPEND definitions "-DCMAKE_MSVC_RUNTIME_LIBRARY=${CRT_${crt}}")
-    elseif(NOT target_sysroot STREQUAL "")
+    elseif(NOT target_sysroot STREQUAL "" OR (is_native AND preset_os STREQUAL "linux"))
         list(APPEND definitions "-DCMAKE_SYSROOT=${target_sysroot}")
+    endif()
+    if(NOT is_native AND preset_cc STREQUAL "clang" AND preset_os STREQUAL "linux"
+       AND link_flags STREQUAL "")
+        set(link_flags "-fuse-ld=lld")
     endif()
 
     if(DEFINED arg_LD)
@@ -1256,6 +1330,10 @@ foreach(command IN LISTS commands)
         endif()
         if(command STREQUAL "run")
             runner_prefix(prefix)
+            if(prefix)
+                list(JOIN prefix " " runner_text)
+                say("run: using ${runner_text}")
+            endif()
             say("run: ${program_rel} ${arg_ARGS}")
             execute_process(
                 COMMAND ${prefix} "${program}" ${program_args}

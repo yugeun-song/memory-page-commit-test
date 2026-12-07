@@ -283,7 +283,14 @@ if(host_os STREQUAL "darwin")
     set(host_os macos)
 endif()
 set(runner_sysroot "${CMAKE_SYSROOT}")
-if(NOT runner_sysroot AND NOT TARGET_ARCH STREQUAL host_arch)
+if(PROJECT_QEMU_SYSROOT)
+    get_filename_component(runner_sysroot "${PROJECT_QEMU_SYSROOT}" ABSOLUTE
+        BASE_DIR "${CMAKE_SOURCE_DIR}"
+    )
+    if(NOT IS_DIRECTORY "${runner_sysroot}")
+        message(FATAL_ERROR "QEMU_SYSROOT is not an existing directory: '${runner_sysroot}'")
+    endif()
+elseif(NOT runner_sysroot AND NOT TARGET_ARCH STREQUAL host_arch)
     execute_process(
         COMMAND "${CMAKE_C_COMPILER}" -print-sysroot
         OUTPUT_VARIABLE runner_sysroot
@@ -291,14 +298,24 @@ if(NOT runner_sysroot AND NOT TARGET_ARCH STREQUAL host_arch)
         ERROR_QUIET
     )
 endif()
-if(DEFINED CMAKE_CROSSCOMPILING_EMULATOR)
+set(force_qemu "${PROJECT_QEMU_USER}")
+if(PROJECT_RUNNER)
+    resolve_runner(runner "${PROJECT_RUNNER}")
+    if(runner_KIND STREQUAL "none")
+        message(FATAL_ERROR "${runner_REASON}")
+    endif()
+elseif(force_qemu)
+    select_runner(runner ${TARGET_ARCH} ${TARGET_OS} ${host_arch} ${host_os} "${runner_sysroot}"
+        FORCE_QEMU
+    )
+elseif(DEFINED CMAKE_CROSSCOMPILING_EMULATOR)
     set(runner_KIND emulator)
     set(runner_COMMAND "${CMAKE_CROSSCOMPILING_EMULATOR}")
     set(runner_REASON "")
 else()
     select_runner(runner ${TARGET_ARCH} ${TARGET_OS} ${host_arch} ${host_os} "${runner_sysroot}")
 endif()
-if(runner_KIND STREQUAL "qemu-user")
+if(runner_KIND MATCHES "^(qemu-user|emulator)$")
     set(CMAKE_CROSSCOMPILING_EMULATOR ${runner_COMMAND})
     list(JOIN CMAKE_CROSSCOMPILING_EMULATOR " " emulator_text)
     report("test emulator" "${emulator_text}")
