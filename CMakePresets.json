@@ -25,7 +25,15 @@
         "CMAKE_SYSROOT": "",
         "PROJECT_RUNNER": "",
         "PROJECT_QEMU_USER": "",
-        "PROJECT_QEMU_SYSROOT": ""
+        "PROJECT_QEMU_SYSROOT": "",
+        "CMAKE_AR": "",
+        "CMAKE_RANLIB": "",
+        "CMAKE_NM": "",
+        "CMAKE_OBJDUMP": "",
+        "CMAKE_READELF": "",
+        "CMAKE_STRIP": "",
+        "CMAKE_OBJCOPY": "",
+        "PROJECT_REQUIRE_LTO": "OFF"
       },
       "vendor": {
         "microsoft.com/VisualStudioRemoteSettings/CMake/1.0": {

@@ -15,6 +15,32 @@ Clang and lld. Override the sysroot with `SYSROOT=<dir>` in the build script or
 `-DCMAKE_SYSROOT=<dir>` in CMake. On Windows, the configure can find Clang and
 Ninja through Visual Studio when they are missing from PATH.
 
+## Toolchain families
+
+GCC presets use GNU BFD, GNU binary utilities, GDB and gprof.
+Clang presets use LLD, LLVM binary utilities and LLDB. The Windows preset uses the
+MSVC ABI and the LLVM tools for that format. Use `doctor` to inspect the
+resolved tools. LLDB under QEMU user mode needs its qemu-user platform plugin.
+
+GCC Debug and Sanitize enable gprof where the target runtime supports it.
+For Clang timing traces, set `CFLAGS=-fxray-instrument` and
+`LDFLAGS=-fxray-instrument` on an XRay-capable target. Run the binary with
+`XRAY_OPTIONS="patch_premain=true xray_mode=xray-basic"` and analyze the trace
+with `llvm-xray account --instr_map=<binary> <trace>`. To include functions
+below the default compiler size threshold, add `-fxray-instruction-threshold=<count>`
+to `CFLAGS`.
+
+Explicit linker, assembler and debugger overrides select the requested tool.
+A linker or assembler must compile and link the actual target. GDB and LLDB
+must be able to load its symbols to start a debugging session. Object-format
+compatibility does not imply support for every instruction, relocation, debug
+format or LTO representation. Share ordinary ELF objects or archives between
+families only when the target ABI and the options used by both drivers agree.
+LTO requires a pipeline that understands the compiler’s intermediate format.
+Clang can use BFD for ThinLTO when a compatible LLVMgold plugin is installed.
+Use `LTO=off` for a mixed link that works only with ordinary objects.
+An explicit `LTO=on` fails if CMake cannot link with LTO.
+
 ## Layout
 
 | Path | Contents |
@@ -67,7 +93,7 @@ Compiles as GNU11 (`-std=gnu11`) with `-Wall -Wextra -pedantic -Wshadow -Wno-unu
 
 ### Commands
 
-`all`, `debug`, `sanitize`, `release`, `run`, `debugger`, `index`, `compdb`, `clean-index`, `clean`, `distclean`, `unused`, `format`, `format-check`, `check-column-limit`, `check-asm`, `check-agents`, `info`, `disasm`, `audit`, `check`, `tidy`, `clangd-check`, `doctor`, `list`, and `-h`. A wrong argument ends with one `error:` line, a failed build ends with a `=> cause:` block, and a crash under `run` prints the signal and a gdb backtrace (through `qemu-<arch> -g` for `aarch64` and `riscv64`). The `c-programming` README describes these and `CONTAINER` in full. Once `index` writes `compile_commands.json`, later builds refresh it automatically when flags change.
+`all`, `debug`, `sanitize`, `release`, `run`, `debugger`, `index`, `compdb`, `clean-index`, `clean`, `distclean`, `unused`, `format`, `format-check`, `check-column-limit`, `check-asm`, `check-agents`, `info`, `disasm`, `audit`, `check`, `tidy`, `clangd-check`, `doctor`, `list`, and `-h`. A wrong argument ends with one `error:` line, a failed build ends with a `=> cause:` block, and a crash under `run` prints the signal and a backtrace from the selected debugger (through `qemu-<arch> -g` for `aarch64` and `riscv64`). The `c-programming` README describes these and `CONTAINER` in full. Once `index` writes `compile_commands.json`, later builds refresh it automatically when flags change.
 
 ### Cross-architecture runs and debugging
 

@@ -150,19 +150,25 @@ foreach(config IN LISTS BUILD_CONFIGS)
         endif()
     endforeach()
     probe_flags(common ${config} FLAGS ${common})
-    probe_flags(compile ${config} CONTEXT ${common} FLAGS ${gnu_${table}})
     probe_flags(link ${config} LINK FLAGS ${gnu_${table}_link})
+    probe_flags(compile ${config}
+        CONTEXT ${common}
+        LINK_CONTEXT ${link}
+        FLAGS ${gnu_${table}}
+    )
     probe_flags(OPTIMIZED_FLAGS ${config}
         CONTEXT ${common} ${compile}
         LINK_CONTEXT ${link}
         FLAGS ${OPTIMIZED_FLAGS}
     )
     if(table STREQUAL "debug")
-        probe_flags(GPROF_FLAGS ${config}
-            CONTEXT ${common} ${compile}
-            LINK_CONTEXT ${link}
-            FLAGS ${gnu_gprof}
-        )
+        if(TARGET_CC STREQUAL "gcc")
+            probe_flags(GPROF_FLAGS ${config}
+                CONTEXT ${common} ${compile}
+                LINK_CONTEXT ${link}
+                FLAGS ${gnu_gprof}
+            )
+        endif()
         probe_flags(NOSTDLIB_COMPILE_FLAGS ${config}
             CONTEXT ${common}
             FLAGS ${NOSTDLIB_COMPILE_FLAGS}
@@ -274,12 +280,22 @@ set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE OFF)
 if(ENABLE_LTO)
     if(NOT DEFINED CACHE{LTO_SUPPORTED})
         include(CheckIPOSupported)
-        check_ipo_supported(RESULT supported LANGUAGES C)
+        list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES CMAKE_EXE_LINKER_FLAGS)
+        check_ipo_supported(RESULT supported OUTPUT ipo_error LANGUAGES C)
+        list(POP_BACK CMAKE_TRY_COMPILE_PLATFORM_VARIABLES)
         set(LTO_SUPPORTED ${supported} CACHE INTERNAL "")
+        string(REPLACE "\n" " | " ipo_error "${ipo_error}")
+        set(LTO_CHECK_ERROR "${ipo_error}" CACHE INTERNAL "")
     endif()
     if(LTO_SUPPORTED)
         set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
         report("release link-time optimization (LTO)" ${CMAKE_C_COMPILE_OPTIONS_IPO})
+    elseif(PROJECT_REQUIRE_LTO)
+        message(FATAL_ERROR
+            "LTO=on requires a compiler and linker that can link the same LTO representation. "
+            "${CMAKE_C_COMPILER} with '${CMAKE_EXE_LINKER_FLAGS}' failed CMake's IPO check.\n"
+            "${LTO_CHECK_ERROR}"
+        )
     else()
         report("release link-time optimization (LTO) dropped"
             "${compiler_name} fails check_ipo_supported"

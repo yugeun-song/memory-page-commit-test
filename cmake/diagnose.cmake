@@ -147,33 +147,24 @@ done
 exit 1
 ]=])
 
-# The sanitizer runtime of clang prints a report with bare addresses unless it finds
-# llvm-symbolizer, which turns them into functions and source lines. The runtime looks on PATH
-# only, so these variables also name the symbolizer next to the compiler of the build, such as
-# /usr/lib/llvm-<version>/bin/llvm-symbolizer on Debian. Windows keeps its own symbolizer.
 function(set_symbolizer_environment)
     if(preset_os STREQUAL "windows")
         return()
     endif()
-    find_program(symbolizer llvm-symbolizer NO_CACHE)
-    if(NOT symbolizer)
-        cache_entry(compiler CMAKE_C_COMPILER)
-        execute_process(
-            COMMAND "${compiler}" -print-prog-name=llvm-symbolizer
-            OUTPUT_VARIABLE candidate
-            OUTPUT_STRIP_TRAILING_WHITESPACE
-            ERROR_QUIET
-        )
-        if(IS_ABSOLUTE "${candidate}" AND EXISTS "${candidate}")
-            set(symbolizer "${candidate}")
-        endif()
+    if(preset_cc STREQUAL "clang")
+        analysis_program(symbolizer symbolizer)
+    else()
+        analysis_program(symbolizer addr2line)
     endif()
     if(NOT symbolizer)
         return()
     endif()
-    foreach(name IN ITEMS ASAN_SYMBOLIZER_PATH UBSAN_SYMBOLIZER_PATH)
-        if(NOT DEFINED ENV{${name}})
-            set(ENV{${name}} "${symbolizer}")
+    foreach(runtime IN ITEMS ASAN UBSAN)
+        if(NOT DEFINED ENV{${runtime}_SYMBOLIZER_PATH})
+            set(ENV{${runtime}_SYMBOLIZER_PATH} "${symbolizer}")
+            if(preset_cc STREQUAL "gcc" AND NOT "$ENV{${runtime}_OPTIONS}" MATCHES "(^|:)allow_addr2line=")
+                set(ENV{${runtime}_OPTIONS} "allow_addr2line=1:$ENV{${runtime}_OPTIONS}")
+            endif()
         endif()
     endforeach()
 endfunction()

@@ -179,8 +179,8 @@ else the choice of the toolchain):
   WINSDK_VERSION=<ver>   windows: Windows SDK version
   TARGET=<dir>/<name>    the one program for the build commands, check, run and debugger
   ARGS=<arguments>       arguments of the program for run and debugger
-  DEBUGGER=<name|path>   debugger (GDB on Unix, LLDB on macOS, Visual Studio on Windows);
-                         set DEBUGGER=lldb to use LLDB with QEMU user mode
+  DEBUGGER=<name|path>   debugger override (default: GCC uses GDB, Clang uses LLDB);
+                         LLDB under QEMU needs its qemu-user platform plugin
   RUNNER=<command>      prefix for run and registered tests of check, for example wine;
                          receives the executable and its arguments as separate words
   QEMU_USER=on          use QEMU for Linux programs even when the CPU matches the host
@@ -1040,6 +1040,24 @@ macro(load_runner)
     cache_entry(run_reason RUN_REASON)
 endmacro()
 
+function(analysis_program out name)
+    preset_value(${preset} binary_dir binaryDir)
+    string(REPLACE "\${sourceDir}" "${ROOT_DIR}" binary_dir "${binary_dir}")
+    string(REPLACE "\${presetName}" "${preset}" binary_dir "${binary_dir}")
+    cmake_path(ABSOLUTE_PATH binary_dir BASE_DIRECTORY "${ROOT_DIR}" NORMALIZE)
+    set(compiler "")
+    if(EXISTS "${binary_dir}/CMakeCache.txt")
+        cache_entry(compiler CMAKE_C_COMPILER)
+    endif()
+    if(compiler STREQUAL "")
+        preset_requirements(${preset} need)
+        set(compiler "${need_COMPILER}")
+    endif()
+    family_program(tool "${compiler}" "${preset_cc}" "${name}")
+    set(${out} "${tool}" PARENT_SCOPE)
+    set(${out}_NAME "${tool_NAME}" PARENT_SCOPE)
+endfunction()
+
 # A path in a flag string, quoted when it holds a space.
 function(flag_path out path)
     file(TO_CMAKE_PATH "${path}" path)
@@ -1053,7 +1071,11 @@ endfunction()
 # preset. Each argument goes to every configure, so a variable that a later command line omits
 # returns to the value of the preset.
 function(configure_definitions out)
-    set(definitions "-DSANITIZE=${sanitize}" "-DENABLE_LTO=${lto}")
+    set(require_lto OFF)
+    if(DEFINED arg_LTO AND lto)
+        set(require_lto ON)
+    endif()
+    set(definitions "-DSANITIZE=${sanitize}" "-DENABLE_LTO=${lto}" "-DPROJECT_REQUIRE_LTO=${require_lto}")
     string(REPLACE ";" "\\;" runner_spec "${arg_RUNNER}")
     list(APPEND definitions
         "-DPROJECT_RUNNER=${runner_spec}"
@@ -1636,14 +1658,11 @@ foreach(command IN LISTS commands)
     elseif(command STREQUAL "disasm")
         configure_preset()
         build_config(${profile_config} ${profile})
-        find_llvm_tool(objdump_tool llvm-objdump)
-        if(objdump_tool STREQUAL "")
-            unset(objdump_tool)
-            find_program(objdump_tool objdump NO_CACHE)
-        endif()
+        analysis_program(objdump_tool objdump)
         if(NOT objdump_tool)
-            say("disasm: skipped, llvm-objdump or objdump not found")
+            fail("disasm: ${objdump_tool_NAME} is required for ${preset}")
         else()
+            say("disasm: using ${objdump_tool}")
             file(GLOB_RECURSE programs
                 LIST_DIRECTORIES false
                 "${ROOT_DIR}/bin/${preset}/${profile}/*"
