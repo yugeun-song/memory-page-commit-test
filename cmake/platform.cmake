@@ -272,11 +272,23 @@ endif()
 # and architecture, and under QEMU user mode for a Linux build of another architecture, which
 # finds the dynamic loader and libraries of the target in its sysroot.
 include("${CMAKE_CURRENT_LIST_DIR}/runner.cmake")
-cmake_host_system_information(RESULT host_arch QUERY OS_PLATFORM)
-if(host_arch MATCHES "^(amd64|AMD64|x64)$")
-    set(host_arch x86_64)
-elseif(host_arch STREQUAL "arm64")
-    set(host_arch aarch64)
+include("${CMAKE_CURRENT_LIST_DIR}/host.cmake")
+cmake_host_system_information(RESULT raw_host_arch QUERY OS_PLATFORM)
+normalize_arch(host_arch "${raw_host_arch}")
+if(NOT EXPECTED_PRESET AND NOT CMAKE_CROSSCOMPILING AND NOT CMAKE_OSX_ARCHITECTURES
+   AND NOT TARGET_ARCH STREQUAL host_arch)
+    message(FATAL_ERROR
+        "native configure on ${host_arch} selected a compiler for ${TARGET_ARCH}. "
+        "Choose a native compiler or pass an explicit cross preset or toolchain file"
+    )
+endif()
+if(CMAKE_CROSSCOMPILING AND NOT EXPECTED_PRESET AND CMAKE_SYSTEM_PROCESSOR)
+    normalize_arch(requested_arch "${CMAKE_SYSTEM_PROCESSOR}")
+    if(NOT TARGET_ARCH STREQUAL requested_arch)
+        message(FATAL_ERROR
+            "cross configure requested ${requested_arch}, but the compiler targets ${TARGET_ARCH}"
+        )
+    endif()
 endif()
 string(TOLOWER "${CMAKE_HOST_SYSTEM_NAME}" host_os)
 if(host_os STREQUAL "darwin")

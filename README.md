@@ -36,6 +36,13 @@ Built binaries go to `bin/<preset>/<mode>/MemoryPageCommitTest` (`.exe` and `.pd
 
 On Windows, `./build.ps1` takes the same commands and defaults to `x86_64-windows-clang`; Visual Studio 2022+ can also open the root as a CMake folder. `#pragma comment(lib, "psapi.lib")` in `main.c` links the Windows process status API.
 
+With no preset, the build driver selects the actual host architecture, OS,
+and native compiler. POSIX hosts use the configured `CC` or the system `cc`.
+Windows uses GNU-driver Clang by default. A missing native preset or tool
+makes the build fail with its cause. For a cross build, name the target preset
+or give `CC=<compiler>` or a Clang `TRIPLE=` explicitly. The compile-and-link probe
+checks the architecture, OS, compiler, and target SDK before building.
+
 ### Shell completion
 
 Run `source scripts/shell-completion.sh` in Bash or Zsh from the repository, or

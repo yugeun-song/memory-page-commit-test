@@ -25,8 +25,10 @@ get_filename_component(toolchain_compiler_name "${toolchain_compiler}" NAME_WE)
 
 set(toolchain_dir "${CMAKE_BINARY_DIR}/CMakeFiles/toolchain-check")
 file(MAKE_DIRECTORY "${toolchain_dir}")
+include("${CMAKE_CURRENT_LIST_DIR}/host.cmake")
+preset_source_guard(preset_guard "${EXPECTED_PRESET}")
 file(WRITE "${toolchain_dir}/probe.c"
-    "#include <stdio.h>\n\nint main(void)\n{\n    return puts(\"\") == EOF;\n}\n"
+    "${preset_guard}#include <stdio.h>\n\nint main(void)\n{\n    return puts(\"\") == EOF;\n}\n"
 )
 set(toolchain_command "${toolchain_compiler}")
 if(CMAKE_C_COMPILER_TARGET)
@@ -40,7 +42,8 @@ separate_arguments(toolchain_flags NATIVE_COMMAND
 )
 list(APPEND toolchain_command ${toolchain_flags})
 set(is_windows_target FALSE)
-if(CMAKE_SYSTEM_NAME STREQUAL "Windows" AND toolchain_compiler_name MATCHES "^clang")
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows"
+   AND (toolchain_compiler_name MATCHES "^clang" OR EXPECTED_PRESET MATCHES "-windows-clang$"))
     set(is_windows_target TRUE)
     if(CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "DLL$")
         list(APPEND toolchain_command -fms-runtime-lib=dll)

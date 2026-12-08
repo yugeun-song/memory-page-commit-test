@@ -148,6 +148,10 @@ endfunction()
 # Prints what <name> has and lacks here. Sets <out> to TRUE when it builds, and <out>_PROBLEM
 # to the first thing that stops its build.
 function(doctor_preset out name)
+    if(DEFINED selected_compiler AND NOT name STREQUAL selected_preset)
+        unset(selected_compiler)
+        unset(override_cc)
+    endif()
     set(preset ${name})
     string(REGEX MATCH "^([a-z0-9_]+)-([a-z0-9_]+)-([a-z0-9_]+)$" matched "${name}")
     set(preset_arch "${CMAKE_MATCH_1}")
