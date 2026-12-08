@@ -36,8 +36,8 @@ set(SUPPORTED_ARCHES x86_64 aarch64 riscv64)
 include(cmake/platform.cmake)
 include(cmake/flags.cmake)
 
-set(BIN_DIR "${CMAKE_SOURCE_DIR}/bin/${TARGET_NAME}-$<LOWER_CASE:$<CONFIG>>")
-report("programs" "bin/${TARGET_NAME}-<mode>/")
+set(BIN_DIR "${CMAKE_SOURCE_DIR}/bin/${TARGET_NAME}/$<LOWER_CASE:$<CONFIG>>")
+report("programs" "bin/${TARGET_NAME}/<mode>/")
 
 function(add_program path)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "NAME" "")

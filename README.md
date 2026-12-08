@@ -18,7 +18,7 @@ Run `./build.sh -h` (`./build.ps1 -h` on Windows) to see which presets are avail
 | `build.cmake`, `build.sh`, `build.ps1`, `cmake/`, `containers/` | CMake build driver, target probes, flag tables, runners, and container images shared with `c-programming` |
 | `scripts/` | binary audits, source checks, and the QEMU debugger launcher |
 
-Built binaries go to `bin/<preset>-<mode>/MemoryPageCommitTest` (`.exe` and `.pdb` on Windows) and intermediates to `build/<preset>/`.
+Built binaries go to `bin/<preset>/<mode>/MemoryPageCommitTest` (`.exe` and `.pdb` on Windows) and intermediates to `build/<preset>/`.
 
 ## Build and run
 
@@ -31,7 +31,7 @@ Built binaries go to `bin/<preset>-<mode>/MemoryPageCommitTest` (`.exe` and `.pd
 ./build.sh all CONTAINER=alpine   # build in an Alpine (musl) container; also debian, fedora
 ./build.sh -h                     # list all commands, variables, and host presets
 
-./bin/x86_64-linux-gcc-debug/MemoryPageCommitTest
+./bin/x86_64-linux-gcc/debug/MemoryPageCommitTest
 ```
 
 On Windows, `./build.ps1` takes the same commands and defaults to `x86_64-windows-clang`; Visual Studio 2022+ can also open the root as a CMake folder. `#pragma comment(lib, "psapi.lib")` in `main.c` links the Windows process status API.

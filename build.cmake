@@ -173,7 +173,7 @@ commands:
   check-asm     inline assembly (\n\t formatting) and standalone .S style rules
   check-agents  verify AGENTS.md, CLAUDE.md, and GEMINI.md are identical regular files
   info          print target triple, flags, libc, and detected ISA extensions for the preset
-  disasm        disassemble built binaries in bin/<preset>-<profile>/ into .disasm files
+  disasm        disassemble built binaries in bin/<preset>/<profile>/ into .disasm files
   audit         verify built ELF binaries match their preset, mode, PIE, RELRO, CET, and GNU_STACK
   check         build every mode the preset can link and run its tests
   tidy          clang-tidy over every source with the PROFILE flags
@@ -226,8 +226,8 @@ else the choice of the toolchain):
 
 @PRESETS_HELP@
 
-Each mode builds into bin/<preset>-<mode>/ from build/<preset>/, where <preset> is named
-<arch>-<os>-<cc>, for example bin/@DEFAULT_PRESET@-debug/.
+Each mode builds into bin/<preset>/<mode>/ from build/<preset>/, where <preset> is named
+<arch>-<os>-<cc>, for example bin/@DEFAULT_PRESET@/debug/.
 With WSL or CONTAINER, these directories are in the copy, and the default preset is that of the
 distribution.
 Commands run in the order given. Commands, presets and variable names are case-insensitive;
@@ -311,8 +311,8 @@ through a pipe, never through /mnt/c, and runs the same command there, with the 
 of this distribution. The copy keeps build/ and bin/, so builds stay incremental, and a file
 deleted on Windows leaves the copy too. WSL_DIR=<dir> puts the copy elsewhere.
 
-programs  @ROOT_DIR@/bin/<preset>-<mode>/
-          @windows_copy@\bin\<preset>-<mode>\ from Windows
+programs  @ROOT_DIR@/bin/<preset>/<mode>/
+          @windows_copy@\bin\<preset>/<mode>\ from Windows
 needs     cmake, ninja and the compiler of the preset in this distribution; gdb for the
           debugger command; qemu-<arch> for check and run of another architecture
 
@@ -1109,12 +1109,12 @@ foreach(command IN LISTS commands)
         build_config(${config} ${command})
         file(GLOB_RECURSE programs
             LIST_DIRECTORIES false
-            "${ROOT_DIR}/bin/${preset}-${command}/*"
+            "${ROOT_DIR}/bin/${preset}/${command}/*"
         )
         list(FILTER programs EXCLUDE REGEX "${NOT_PROGRAMS}")
         list(LENGTH programs program_count)
         count_text(programs_text ${program_count} program programs)
-        say("${label}: ${programs_text} in bin/${preset}-${command}/")
+        say("${label}: ${programs_text} in bin/${preset}/${command}/")
     elseif(command STREQUAL "index" OR command STREQUAL "compdb")
         configure_preset()
         foreach(arch_prefix aarch64 riscv64 riscv32 x86_64)
@@ -1305,7 +1305,7 @@ foreach(command IN LISTS commands)
         endif()
         build_config(${profile_config} ${profile})
         load_runner()
-        set(program_rel "bin/${preset}-${profile}/${arg_TARGET}")
+        set(program_rel "bin/${preset}/${profile}/${arg_TARGET}")
         if(preset_os STREQUAL "windows")
             string(APPEND program_rel ".exe")
         endif()
@@ -1454,7 +1454,7 @@ foreach(command IN LISTS commands)
         else()
             file(GLOB_RECURSE programs
                 LIST_DIRECTORIES false
-                "${ROOT_DIR}/bin/${preset}-${profile}/*"
+                "${ROOT_DIR}/bin/${preset}/${profile}/*"
             )
             list(FILTER programs EXCLUDE REGEX "${NOT_PROGRAMS}")
             set(disasm_count 0)
@@ -1470,7 +1470,7 @@ foreach(command IN LISTS commands)
                 endif()
             endforeach()
             count_text(disasm_text ${disasm_count} disassembly disassemblies)
-            say("disasm: ${disasm_text} written in bin/${preset}-${profile}/ (*.disasm)")
+            say("disasm: ${disasm_text} written in bin/${preset}/${profile}/ (*.disasm)")
         endif()
     elseif(command STREQUAL "check")
         configure_preset()
@@ -1704,9 +1704,9 @@ endif()
 
 if(configured)
     foreach(word IN LISTS config_words)
-        file(GLOB_RECURSE leftovers "${ROOT_DIR}/bin/${preset}-${word}/*")
-        if(leftovers STREQUAL "" AND IS_DIRECTORY "${ROOT_DIR}/bin/${preset}-${word}")
-            file(REMOVE_RECURSE "${ROOT_DIR}/bin/${preset}-${word}")
+        file(GLOB_RECURSE leftovers "${ROOT_DIR}/bin/${preset}/${word}/*")
+        if(leftovers STREQUAL "" AND IS_DIRECTORY "${ROOT_DIR}/bin/${preset}/${word}")
+            file(REMOVE_RECURSE "${ROOT_DIR}/bin/${preset}/${word}")
         endif()
     endforeach()
 endif()

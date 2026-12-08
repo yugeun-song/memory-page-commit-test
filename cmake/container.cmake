@@ -55,7 +55,7 @@ with the default preset of this container. The copy keeps build/ and bin/, so bu
 incremental, and a file deleted in the checkout leaves the copy too. The container sees no other
 directory of the host and no network, and @end_text@.
 
-programs  @ROOT_DIR@/bin/<preset>-<mode>/, the same path on the host
+programs  @ROOT_DIR@/bin/<preset>/<mode>/, the same path on the host
 needs     cmake, ninja and the compiler of the preset in the image; gdb for the debugger
           command and for the backtrace of a crash. The images of
           containers/<name>.Containerfile have them, and a change to that file builds the
