@@ -148,24 +148,6 @@ else()
 endif()
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
-    execute_process(
-        COMMAND "${CMAKE_C_COMPILER}" -dumpfullversion
-        OUTPUT_VARIABLE gcc_version
-        ERROR_QUIET
-    )
-    string(REGEX MATCH "^([0-9]+)\\.([0-9]+)" gcc_version "${gcc_version}")
-    # Quoted arguments keep the semicolon of the source, which a list would take as a separator.
-    string(CONCAT gcc_version_probe
-        "#if __GNUC__ != ${CMAKE_MATCH_1}+0 || __GNUC_MINOR__ != ${CMAKE_MATCH_2}+0\n"
-        "#error\n#endif\nint main(void) { return 0; }"
-    )
-    # The cached result is named after the probe, so a changed probe runs again.
-    string(MD5 probe_id "${gcc_version_probe}")
-    string(SUBSTRING "${probe_id}" 0 8 probe_id)
-    check_c_source_compiles("${gcc_version_probe}" GCC_VERSION_MATCHES_${probe_id})
-    set(GCC_VERSION_MATCHES "${GCC_VERSION_MATCHES_${probe_id}}")
-endif()
-if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND GCC_VERSION_MATCHES)
     set(TARGET_CC gcc)
     set(FLAG_SYNTAX gnu)
 elseif((CMAKE_C_COMPILER_ID STREQUAL "Clang" OR CMAKE_C_COMPILER_ID STREQUAL "AppleClang")
@@ -189,56 +171,33 @@ set(KNOWN_DIALECTS gcc clang gnu)
 set(C_DIALECTS ${TARGET_CC} ${FLAG_SYNTAX})
 list(REMOVE_DUPLICATES C_DIALECTS)
 
-set(arch_predicates
-    x86_64 "defined(__x86_64__)"
-    aarch64 "defined(__aarch64__)"
-    riscv64 "defined(__riscv) && __riscv_xlen == 64"
-    riscv32 "defined(__riscv) && __riscv_xlen == 32"
-)
-set(TARGET_ARCH "")
-while(arch_predicates)
-    list(POP_FRONT arch_predicates arch predicate)
-    set(arch_probe "#if !(${predicate})\n#error\n#endif\nint main(void) { return 0; }")
-    check_c_source_compiles("${arch_probe}" ARCH_IS_${arch})
-    if(ARCH_IS_${arch} AND arch IN_LIST SUPPORTED_ARCHES)
-        list(APPEND TARGET_ARCH ${arch})
-    endif()
-endwhile()
-list(LENGTH TARGET_ARCH arch_count)
-if(NOT arch_count EQUAL 1)
-    list(JOIN SUPPORTED_ARCHES ", " arches_text)
-    message(FATAL_ERROR "unsupported target architecture; this project targets ${arches_text}")
+include("${CMAKE_CURRENT_LIST_DIR}/host.cmake")
+separate_arguments(target_flags NATIVE_COMMAND "${CMAKE_C_COMPILER_ARG1} ${CMAKE_C_FLAGS}")
+if(CMAKE_SYSROOT_COMPILE)
+    list(APPEND target_flags "--sysroot=${CMAKE_SYSROOT_COMPILE}")
+elseif(CMAKE_SYSROOT)
+    list(APPEND target_flags "--sysroot=${CMAKE_SYSROOT}")
 endif()
-
-# A preset names the OS with CMAKE_SYSTEM_NAME, but a compiler such as a plain gcc builds for
-# its own OS whatever that variable says, so the predefined macros of the compiler decide.
-set(os_predicates
-    linux "defined(__linux__)"
-    freebsd "defined(__FreeBSD__)"
-    openbsd "defined(__OpenBSD__)"
-    netbsd "defined(__NetBSD__)"
-    macos "defined(__APPLE__)"
-    windows "defined(_WIN32)"
-)
-set(compiler_oses "")
-while(os_predicates)
-    list(POP_FRONT os_predicates os predicate)
-    set(os_probe "#if !(${predicate})\n#error\n#endif\nint main(void) { return 0; }")
-    check_c_source_compiles("${os_probe}" OS_IS_${os})
-    if(OS_IS_${os})
-        list(APPEND compiler_oses ${os})
-    endif()
-endwhile()
-if(NOT TARGET_OS IN_LIST compiler_oses)
-    set(oses_text "an OS that this project does not know")
-    if(compiler_oses)
-        list(JOIN compiler_oses ", " oses_text)
-    endif()
+if(TARGET_OS STREQUAL "macos")
+    foreach(arch IN LISTS CMAKE_OSX_ARCHITECTURES)
+        list(APPEND target_flags -arch "${arch}")
+    endforeach()
+endif()
+detect_compiler_target(detected "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER_TARGET}" ${target_flags})
+if(detected_ERROR)
+    message(FATAL_ERROR "${detected_ERROR}")
+endif()
+if(NOT detected_OS STREQUAL TARGET_OS OR NOT detected_FAMILY STREQUAL TARGET_CC)
     message(FATAL_ERROR
-        "this toolchain cannot build programs for ${TARGET_OS}: ${compiler_name} builds them "
-        "for ${oses_text}; name a compiler for ${TARGET_OS} with CC=<name|path>"
+        "${compiler_name} reports ${detected}, but this configure requests ${TARGET_OS}/${TARGET_CC}"
     )
 endif()
+set(TARGET_ARCH "${detected_ARCH}")
+if(NOT TARGET_ARCH IN_LIST SUPPORTED_ARCHES)
+    list(JOIN SUPPORTED_ARCHES ", " arches_text)
+    message(FATAL_ERROR "unsupported target architecture '${TARGET_ARCH}'; supported: ${arches_text}")
+endif()
+
 if(TARGET_OS STREQUAL "windows" AND NOT TARGET_ARCH STREQUAL "x86_64")
     message(FATAL_ERROR
         "unsupported combination: windows on ${TARGET_ARCH}; "
@@ -272,9 +231,7 @@ endif()
 # and architecture, and under QEMU user mode for a Linux build of another architecture, which
 # finds the dynamic loader and libraries of the target in its sysroot.
 include("${CMAKE_CURRENT_LIST_DIR}/runner.cmake")
-include("${CMAKE_CURRENT_LIST_DIR}/host.cmake")
-cmake_host_system_information(RESULT raw_host_arch QUERY OS_PLATFORM)
-normalize_arch(host_arch "${raw_host_arch}")
+host_platform(host_arch host_os)
 if(NOT EXPECTED_PRESET AND NOT CMAKE_CROSSCOMPILING AND NOT CMAKE_OSX_ARCHITECTURES
    AND NOT TARGET_ARCH STREQUAL host_arch)
     message(FATAL_ERROR
@@ -289,10 +246,6 @@ if(CMAKE_CROSSCOMPILING AND NOT EXPECTED_PRESET AND CMAKE_SYSTEM_PROCESSOR)
             "cross configure requested ${requested_arch}, but the compiler targets ${TARGET_ARCH}"
         )
     endif()
-endif()
-string(TOLOWER "${CMAKE_HOST_SYSTEM_NAME}" host_os)
-if(host_os STREQUAL "darwin")
-    set(host_os macos)
 endif()
 set(runner_sysroot "${CMAKE_SYSROOT}")
 if(PROJECT_QEMU_SYSROOT)
@@ -433,9 +386,18 @@ report("target"
     "${TARGET_LIBC}, ${FLAG_SYNTAX} flag syntax, dialects ${dialects_shown}"
 )
 report("baseline ISA extensions" "${isa_shown}")
+# cmake/toolchain.cmake finds the sysroot and the linker of a clang build for another system.
+if(CMAKE_SYSROOT)
+    report("sysroot" "${CMAKE_SYSROOT}")
+endif()
+if(CMAKE_EXE_LINKER_FLAGS MATCHES "(^| )-fuse-ld=([^ ]+)")
+    report("linker" "-fuse-ld=${CMAKE_MATCH_2}")
+endif()
 
-# CMake leaves the implicit include directories of a clang with the MSVC ABI empty, so the file
-# API hands IDEs such as Visual Studio no system headers. The search list of clang fills them.
+# CMake leaves the implicit include directories of a clang with the MSVC ABI empty, and Visual
+# Studio IntelliSense does not load system headers from toolchains-v1.json alone when vcvarsall
+# is not sourced. Discovering clang's real search list and passing it to include_directories(SYSTEM)
+# exposes the SDK and CRT headers in each target's File API compile group without hardcoding paths.
 if(TARGET_OS STREQUAL "windows" AND "${CMAKE_C_IMPLICIT_INCLUDE_DIRECTORIES}" STREQUAL "")
     set(search_probe "${CMAKE_BINARY_DIR}/CMakeFiles/include-search.c")
     file(WRITE "${search_probe}" "")
@@ -448,16 +410,29 @@ if(TARGET_OS STREQUAL "windows" AND "${CMAKE_C_IMPLICIT_INCLUDE_DIRECTORIES}" ST
         COMMAND ${search_command} ${search_flags} -E -v "${search_probe}"
         OUTPUT_QUIET
         ERROR_VARIABLE search_output
+        RESULT_VARIABLE search_result
     )
-    string(REGEX MATCH "search starts here:\n(.*)\nEnd of search list" ignored "${search_output}")
-    string(REPLACE "\n" ";" search_lines "${CMAKE_MATCH_1}")
+    string(REPLACE "\r\n" "\n" search_output "${search_output}")
     set(search_dirs "")
-    foreach(line IN LISTS search_lines)
-        string(STRIP "${line}" line)
-        file(TO_CMAKE_PATH "${line}" line)
-        if(IS_DIRECTORY "${line}")
-            list(APPEND search_dirs "${line}")
-        endif()
-    endforeach()
-    set(CMAKE_C_IMPLICIT_INCLUDE_DIRECTORIES ${search_dirs})
+    if(search_result EQUAL 0
+       AND search_output MATCHES "search starts here:[ \t]*\n(.*)\n[ \t]*End of search list")
+        string(REPLACE "\n" ";" search_lines "${CMAKE_MATCH_1}")
+        foreach(line IN LISTS search_lines)
+            string(STRIP "${line}" line)
+            file(TO_CMAKE_PATH "${line}" line)
+            if(IS_DIRECTORY "${line}")
+                list(APPEND search_dirs "${line}")
+            endif()
+        endforeach()
+    endif()
+    if(search_dirs)
+        include_directories(SYSTEM ${search_dirs})
+    else()
+        list(JOIN search_command " " search_command_text)
+        message(WARNING
+            "could not detect Windows system include directories from "
+            "'${search_command_text} -E -v' (exit ${search_result}); "
+            "IDE IntelliSense may not find standard headers"
+        )
+    endif()
 endif()

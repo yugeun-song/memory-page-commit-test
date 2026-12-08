@@ -18,12 +18,7 @@ get_filename_component(ROOT_NAME "${ROOT_DIR}" NAME)
 
 include("${ROOT_DIR}/cmake/host.cmake")
 cmake_host_system_information(RESULT host_os QUERY OS_NAME)
-cmake_host_system_information(RESULT raw_host_arch QUERY OS_PLATFORM)
-normalize_arch(host_arch "${raw_host_arch}")
-string(TOLOWER "${host_os}" host_os_lower)
-if(host_os_lower STREQUAL "darwin")
-    set(host_os_lower macos)
-endif()
+host_platform(host_arch host_os_lower)
 
 include("${ROOT_DIR}/cmake/presets.cmake")
 include("${ROOT_DIR}/cmake/runner.cmake")
@@ -116,8 +111,6 @@ set(COLUMN_LIMIT 100)
 set(ALL_debug debug sanitize)
 set(ALL_sanitize sanitize)
 set(ALL_release release)
-# vswhere has this fixed location; see https://github.com/microsoft/vswhere.
-set(VSWHERE_DIR "$ENV{ProgramFiles\(x86\)}/Microsoft Visual Studio/Installer")
 if(NOT DEFINED BUILD_SCRIPT)
     set(BUILD_SCRIPT "cmake -P build.cmake --")
 endif()
@@ -295,7 +288,7 @@ of this distribution. The copy keeps build/ and bin/, so builds stay incremental
 deleted on Windows leaves the copy too. WSL_DIR=<dir> puts the copy elsewhere.
 
 programs  @ROOT_DIR@/bin/<preset>/<mode>/
-          @windows_copy@\bin\<preset>/<mode>\ from Windows
+          @windows_copy@\bin\<preset>\<mode>\ from Windows
 needs     cmake, ninja and the compiler of the preset in this distribution; gdb for the
           debugger command; qemu-<arch> for check and run of another architecture
 
@@ -343,6 +336,65 @@ function(count_text out count singular plural)
     endif()
 endfunction()
 
+# Sets <out> to the LLVM tool <name>, such as clang-format: the one on PATH, else the one next
+# to the compiler of the configured build, else the one next to the clang that
+# find_compiler_program finds, such as the clang of Visual Studio. Sets <out> to "" when none
+# exists.
+function(find_llvm_tool out name)
+    # find_program() keeps a variable that the caller already set, so each one starts unset.
+    unset(tool)
+    find_program(tool "${name}" NO_CACHE)
+    if(NOT tool)
+        set(tool "")
+        set(compilers "")
+        if(configured)
+            cache_entry(configured_compiler CMAKE_C_COMPILER)
+            list(APPEND compilers "${configured_compiler}")
+        endif()
+        find_compiler_program(clang clang)
+        list(APPEND compilers "${clang}")
+        foreach(compiler IN LISTS compilers)
+            if(compiler STREQUAL "")
+                continue()
+            endif()
+            get_filename_component(compiler_dir "${compiler}" DIRECTORY)
+            unset(neighbor)
+            find_program(neighbor "${name}" PATHS "${compiler_dir}" NO_DEFAULT_PATH NO_CACHE)
+            if(neighbor)
+                set(tool "${neighbor}")
+                break()
+            endif()
+        endforeach()
+    endif()
+    set(${out} "${tool}" PARENT_SCOPE)
+endfunction()
+
+# Sets <out> to the command of a Python 3 interpreter that runs: python3 or python on PATH, else
+# the py launcher of Windows. The python3 of the Windows App Execution Aliases only offers the
+# Microsoft Store when no Python is installed, so each candidate must run first.
+function(find_python out)
+    path_programs(candidates "python*" "^python3?(\\.exe)?$")
+    unset(launcher)
+    find_program(launcher py NO_CACHE)
+    if(launcher)
+        list(APPEND candidates "${launcher}|-3")
+    endif()
+    foreach(candidate IN LISTS candidates)
+        string(REPLACE "|" ";" command "${candidate}")
+        execute_process(
+            COMMAND ${command} -c "import sys; sys.exit(sys.version_info[0] != 3)"
+            RESULT_VARIABLE result
+            OUTPUT_QUIET
+            ERROR_QUIET
+        )
+        if(result EQUAL 0)
+            set(${out} "${command}" PARENT_SCOPE)
+            return()
+        endif()
+    endforeach()
+    set(${out} "" PARENT_SCOPE)
+endfunction()
+
 # The files of this checkout that a copy needs: tracked files and untracked ones that git does
 # not ignore, or every file outside the build and tool directories when git is unavailable.
 function(source_files out)
@@ -370,11 +422,35 @@ function(source_files out)
     set(${out} "${kept}" PARENT_SCOPE)
 endfunction()
 
+# Sets <out> to the files that git records as executable (mode 100755), such as build.sh. The
+# archive of a Windows checkout loses that mode, because Windows files have none.
+function(executable_files out)
+    execute_process(
+        COMMAND git -c core.quotePath=false ls-files --stage
+        WORKING_DIRECTORY "${ROOT_DIR}"
+        OUTPUT_VARIABLE listing
+        RESULT_VARIABLE result
+        ERROR_QUIET
+    )
+    set(files "")
+    if(result EQUAL 0)
+        string(REGEX MATCHALL "(^|\n)100755 [0-9a-f]+ [0-9]+\t[^\n]+" entries "${listing}")
+        foreach(entry IN LISTS entries)
+            string(REGEX REPLACE "^\n?100755 [0-9a-f]+ [0-9]+\t" "" file "${entry}")
+            if(EXISTS "${ROOT_DIR}/${file}")
+                list(APPEND files "${file}")
+            endif()
+        endforeach()
+    endif()
+    set(${out} "${files}" PARENT_SCOPE)
+endfunction()
+
 # Runs where the copy lives, in WSL or on this host for a container, with the tar archive of the
 # sources on stdin. It resolves the directory argument ($1), refuses a nonempty directory that
 # another checkout ($2) did not fill with the advice $4, unpacks the archive, deletes the files
-# that the checkout no longer has, and prints the directory. The stamp file $3 records the
-# checkout. The build and bin directories of the copy stay, so the builds there are incremental.
+# that the checkout no longer has, makes the files that follow $4 executable, and prints the
+# directory. The stamp file $3 records the checkout. The build and bin directories of the copy
+# stay, so the builds there are incremental.
 set(SYNC_SCRIPT [=[
 set -eu
 export LC_ALL=C
@@ -400,6 +476,12 @@ find . -type f ! -path './build/*' ! -path './bin/*' ! -name "$3*" |
     while IFS= read -r stale; do rm -f -- "$stale"; done
 find . -mindepth 1 -type d -empty ! -path './build*' ! -path './bin*' -delete
 rm -f "$3.tar" "$3.list"
+shift 4
+for file do
+    if [ -f "$file" ]; then
+        chmod +x -- "$file"
+    fi
+done
 printf '%s' "$dir"
 ]=])
 
@@ -444,6 +526,9 @@ function(run_in_wsl)
     if(NOT wsl_tool)
         fail("WSL: wsl.exe not found")
     endif()
+    # wsl.exe prints its own messages, such as an unknown distribution, in UTF-16 unless this
+    # variable asks for UTF-8, which the terminal can show.
+    set(ENV{WSL_UTF8} 1)
     set(wsl "${wsl_tool}")
     set(wsl_word WSL)
     set(distro_text "the default WSL distribution")
@@ -463,25 +548,44 @@ function(run_in_wsl)
 
     set(stage "${ROOT_DIR}/build/wsl")
     pack_sources("${stage}" file_count)
+    executable_files(executables)
     execute_process(
         COMMAND ${wsl} -e sh -c "${SYNC_SCRIPT}" sh "${remote_dir}" "${ROOT_DIR}" .wsl-source
-            "set WSL_DIR to another directory"
+            "set WSL_DIR to another directory" ${executables}
         INPUT_FILE "${stage}/sources.tar"
         OUTPUT_VARIABLE remote_dir
         RESULT_VARIABLE result
     )
     file(REMOVE "${stage}/sources.tar")
     if(NOT result EQUAL 0)
-        fail("WSL: copying the sources into ${distro_text} failed")
+        # wsl.exe prints why it cannot start the distribution on its standard output.
+        string(STRIP "${remote_dir}" wsl_message)
+        string(REGEX REPLACE "[\r\n]+" " " wsl_message "${wsl_message}")
+        if(NOT wsl_message STREQUAL "")
+            set(wsl_message ": ${wsl_message}")
+        endif()
+        fail("WSL: copying the sources into ${distro_text} failed${wsl_message}")
     endif()
     count_text(files_text ${file_count} file files)
     say("WSL: ${files_text} copied to ${remote_dir} in ${distro_text}")
+    # The shell reports a distribution without cmake with its own exit status, 127.
+    set(start_cmake [=[command -v cmake >/dev/null 2>&1 || exit 127; exec cmake "$@"]=])
     execute_process(
-        COMMAND ${wsl} --cd "${remote_dir}" -e cmake "-DBUILD_SCRIPT=${BUILD_SCRIPT} ${wsl_word}"
-            "-DWSL_ORIGIN=${ROOT_DIR}" -P build.cmake -- ${forward_args}
+        COMMAND ${wsl} --cd "${remote_dir}" -e sh -c "${start_cmake}" sh
+            "-DBUILD_SCRIPT=${BUILD_SCRIPT} ${wsl_word}" "-DWSL_ORIGIN=${ROOT_DIR}"
+            -P build.cmake -- ${forward_args}
         RESULT_VARIABLE result
     )
-    if(NOT result EQUAL 0)
+    if(result EQUAL 127)
+        string(CONCAT text
+            "${distro_text} has no cmake on its PATH; install cmake, ninja and a C compiler "
+            "there, such as with its package manager"
+        )
+        fail("${text}")
+    elseif(result EQUAL 1 AND NOT CMAKE_VERSION VERSION_LESS 3.29)
+        # This script in the distribution printed the error already.
+        cmake_language(EXIT 1)
+    elseif(NOT result EQUAL 0)
         fail("the commands in ${distro_text} failed")
     endif()
 endfunction()
@@ -957,25 +1061,16 @@ function(configure_definitions out)
         "-DPROJECT_QEMU_SYSROOT=${qemu_sysroot}"
     )
 
-    preset_value(${preset} preset_compiler cacheVariables CMAKE_C_COMPILER)
+    # The configure finds the compiler that the preset names (cmake/toolchain.cmake). A compiler
+    # that CC= names, or that the selection of the default preset found, goes to it as
+    # PROJECT_CC, which it uses as it is.
     set(compiler "")
-    set(is_native FALSE)
-    if(preset_os STREQUAL host_os_lower AND preset_arch STREQUAL host_arch)
-        set(is_native TRUE)
-    endif()
     if(DEFINED arg_CC)
         set(compiler "${arg_CC}")
     elseif(DEFINED selected_compiler)
         set(compiler "${selected_compiler}")
-    elseif(preset_cc STREQUAL "gcc")
-        preset_gcc(host_gcc ${preset_arch} ${preset_os} ${is_native} "${preset_compiler}")
-        if(NOT host_gcc STREQUAL preset_compiler)
-            set(compiler "${host_gcc}")
-        endif()
     endif()
-    if(NOT compiler STREQUAL "")
-        list(APPEND definitions "-DCMAKE_C_COMPILER=${compiler}")
-    endif()
+    list(APPEND definitions "-DPROJECT_CC=${compiler}")
     if(DEFINED selected_compiler AND NOT DEFINED arg_TRIPLE AND NOT preset_os STREQUAL "windows")
         list(APPEND definitions "-DCMAKE_C_COMPILER_TARGET=")
     elseif(DEFINED arg_TRIPLE)
@@ -990,9 +1085,6 @@ function(configure_definitions out)
 
     preset_value(${preset} c_flags cacheVariables CMAKE_C_FLAGS)
     preset_value(${preset} link_flags cacheVariables CMAKE_EXE_LINKER_FLAGS)
-    if(DEFINED selected_compiler AND is_native AND preset_os STREQUAL "linux")
-        string(REGEX REPLACE "(^| )-fuse-ld=[^ ]*" "" link_flags "${link_flags}")
-    endif()
     set(target_sysroot "")
     if(DEFINED sysroot)
         set(target_sysroot "${sysroot}")
@@ -1019,12 +1111,8 @@ function(configure_definitions out)
             endif()
         endwhile()
         list(APPEND definitions "-DCMAKE_MSVC_RUNTIME_LIBRARY=${CRT_${crt}}")
-    elseif(NOT target_sysroot STREQUAL "" OR (is_native AND preset_os STREQUAL "linux"))
+    elseif(NOT target_sysroot STREQUAL "")
         list(APPEND definitions "-DCMAKE_SYSROOT=${target_sysroot}")
-    endif()
-    if(NOT is_native AND preset_cc STREQUAL "clang" AND preset_os STREQUAL "linux"
-       AND link_flags STREQUAL "")
-        set(link_flags "-fuse-ld=lld")
     endif()
 
     if(DEFINED arg_LD)
@@ -1050,17 +1138,13 @@ endfunction()
 set(configured FALSE)
 macro(configure_preset)
     if(NOT configured)
-        # A preset whose tools look missing still configures: the toolchain check of the
-        # configure then stops it with the exact cause, or the tools turn out to suffice.
+        # Try the requested configure even when the availability summary lists a missing tool.
         set(unsupported "")
         if(NOT preset IN_LIST PRESETS_AVAILABLE)
             set(unsupported "${PRESET_PROBLEM_${preset}}")
             say("${preset}: ${unsupported}")
         endif()
-        preset_value(${preset} binary_dir binaryDir)
-        string(REPLACE "\${sourceDir}" "${ROOT_DIR}" binary_dir "${binary_dir}")
-        string(REPLACE "\${presetName}" "${preset}" binary_dir "${binary_dir}")
-        cmake_path(ABSOLUTE_PATH binary_dir BASE_DIRECTORY "${ROOT_DIR}" NORMALIZE)
+        preset_binary_dir(binary_dir ${preset})
         cmake_path(IS_PREFIX binary_dir "${ROOT_DIR}" NORMALIZE contains_root)
         if(binary_dir MATCHES "\\$[a-z]*{" OR contains_root)
             fail("preset '${preset}' has an unusable binaryDir '${binary_dir}'")
@@ -1184,7 +1268,15 @@ foreach(command IN LISTS commands)
         say("${label}: ${programs_text} in bin/${preset}/${command}/")
     elseif(command STREQUAL "index" OR command STREQUAL "compdb")
         configure_preset()
-        foreach(arch_prefix aarch64 riscv64 riscv32 x86_64)
+        # One preset of each other architecture of this OS, clang first, adds the compile
+        # commands of the sources that only that architecture builds.
+        set(index_arches "")
+        foreach(name IN LISTS PRESETS)
+            string(REGEX MATCH "^[a-z0-9_]+" name_arch "${name}")
+            list(APPEND index_arches "${name_arch}")
+        endforeach()
+        list(REMOVE_DUPLICATES index_arches)
+        foreach(arch_prefix IN LISTS index_arches)
             set(cross_chosen "")
             foreach(cc_suffix clang gcc)
                 set(cand "${arch_prefix}-${host_os_lower}-${cc_suffix}")
@@ -1194,9 +1286,7 @@ foreach(command IN LISTS commands)
                 endif()
             endforeach()
             if(cross_chosen)
-                preset_value(${cross_chosen} cross_bin binaryDir)
-                string(REPLACE "\${sourceDir}" "${ROOT_DIR}" cross_bin "${cross_bin}")
-                string(REPLACE "\${presetName}" "${cross_chosen}" cross_bin "${cross_bin}")
+                preset_binary_dir(cross_bin ${cross_chosen})
                 if(NOT EXISTS "${cross_bin}/compile_commands.json")
                     execute_process(
                         COMMAND "${CMAKE_COMMAND}" --preset ${cross_chosen} -DSANITIZE=${sanitize}
@@ -1212,12 +1302,14 @@ foreach(command IN LISTS commands)
         set(extra_compdbs "")
         foreach(p IN LISTS PRESETS_AVAILABLE)
             if(p MATCHES "-clang$" AND NOT p STREQUAL preset)
-                list(APPEND extra_compdbs "${ROOT_DIR}/build/${p}/compile_commands.json")
+                preset_binary_dir(extra_dir ${p})
+                list(APPEND extra_compdbs "${extra_dir}/compile_commands.json")
             endif()
         endforeach()
         foreach(p IN LISTS PRESETS_AVAILABLE)
             if(NOT p MATCHES "-clang$" AND NOT p STREQUAL preset)
-                list(APPEND extra_compdbs "${ROOT_DIR}/build/${p}/compile_commands.json")
+                preset_binary_dir(extra_dir ${p})
+                list(APPEND extra_compdbs "${extra_dir}/compile_commands.json")
             endif()
         endforeach()
         foreach(extra_db IN LISTS extra_compdbs)
@@ -1275,7 +1367,7 @@ foreach(command IN LISTS commands)
     elseif(command STREQUAL "unused")
         configure_preset()
         profile_compdb(entries)
-        find_program(clang_tool clang NO_CACHE)
+        find_compiler_program(clang_tool clang)
         find_program(cppcheck_tool cppcheck NO_CACHE)
         string(JSON entry_count LENGTH "${entries}")
         math(EXPR last_entry "${entry_count} - 1")
@@ -1291,14 +1383,26 @@ foreach(command IN LISTS commands)
             endif()
             string(JSON compile_command GET "${entries}" ${i} command)
             separate_arguments(words UNIX_COMMAND "${compile_command}")
+            set(kept_words "")
+            set(take_next FALSE)
             foreach(word IN LISTS words)
+                if(take_next)
+                    list(APPEND kept_words "${word}")
+                    set(take_next FALSE)
+                    continue()
+                endif()
                 if(word MATCHES "^-std=(c|gnu)([0-9]+)$")
                     set(cppcheck_standard "--std=c${CMAKE_MATCH_2}")
                 endif()
+                if(word STREQUAL "-isystem" OR word STREQUAL "-I"
+                   OR word MATCHES "^-Xmicrosoft-")
+                    list(APPEND kept_words "${word}")
+                    set(take_next TRUE)
+                elseif(word MATCHES "^(--target=|-march=|-mabi=|--sysroot=|-std=|-D|-U|-I|-isystem)")
+                    list(APPEND kept_words "${word}")
+                endif()
             endforeach()
-            list(FILTER words INCLUDE
-                REGEX "^(--target=|-march=|-mabi=|--sysroot=|-std=|-D|-U|-I|-isystem)"
-            )
+            set(words "${kept_words}")
             list(APPEND sources "${file}")
             if(clang_tool)
                 execute_process(
@@ -1338,9 +1442,26 @@ foreach(command IN LISTS commands)
     elseif(command STREQUAL "format" OR command STREQUAL "format-check")
         index_sources(sources)
         list(FILTER sources EXCLUDE REGEX "\\.S$")
-        find_program(clang_format_tool clang-format NO_CACHE)
+        find_llvm_tool(clang_format_tool clang-format)
         if(NOT clang_format_tool)
             fail("${command}: clang-format not found")
+        endif()
+        # An older clang-format stops at an option of .clang-format that it does not know, and
+        # would report every file as unformatted.
+        execute_process(
+            COMMAND "${clang_format_tool}" --dump-config
+            WORKING_DIRECTORY "${ROOT_DIR}"
+            OUTPUT_QUIET
+            ERROR_VARIABLE style_error
+            RESULT_VARIABLE style_result
+        )
+        if(NOT style_result EQUAL 0)
+            string(REGEX MATCH "[^\n]*error:[^\n]*" style_error "${style_error}")
+            string(CONCAT text
+                "${command}: ${clang_format_tool} cannot read .clang-format (${style_error}); "
+                "put a clang-format that knows its options on PATH"
+            )
+            fail("${text}")
         endif()
         list(LENGTH sources source_count)
         count_text(files_text ${source_count} file files)
@@ -1427,15 +1548,15 @@ foreach(command IN LISTS commands)
         endforeach()
     elseif(command STREQUAL "check-column-limit")
         index_sources(sources)
-        find_program(python_tool NAMES python3 python NAMES_PER_DIR NO_CACHE)
-        find_program(clang_format_tool clang-format NO_CACHE)
+        find_python(python_tool)
+        find_llvm_tool(clang_format_tool clang-format)
         if(NOT python_tool)
             say("check-column-limit: skipped, python3 not found")
         elseif(NOT clang_format_tool)
             say("check-column-limit: skipped, clang-format not found")
         else()
             execute_process(
-                COMMAND "${python_tool}" -I "${ROOT_DIR}/scripts/check-column-limit.py"
+                COMMAND ${python_tool} -I "${ROOT_DIR}/scripts/check-column-limit.py"
                     ${COLUMN_LIMIT} "${clang_format_tool}" ${sources}
                 WORKING_DIRECTORY "${ROOT_DIR}"
                 RESULT_VARIABLE status
@@ -1446,12 +1567,12 @@ foreach(command IN LISTS commands)
         endif()
     elseif(command STREQUAL "check-asm")
         index_sources(sources)
-        find_program(python_tool NAMES python3 python NAMES_PER_DIR NO_CACHE)
+        find_python(python_tool)
         if(NOT python_tool)
             say("check-asm: skipped, python3 not found")
         else()
             execute_process(
-                COMMAND "${python_tool}" -I "${ROOT_DIR}/scripts/check-asm.py" ${sources}
+                COMMAND ${python_tool} -I "${ROOT_DIR}/scripts/check-asm.py" ${sources}
                 WORKING_DIRECTORY "${ROOT_DIR}"
                 RESULT_VARIABLE status
             )
@@ -1481,14 +1602,14 @@ foreach(command IN LISTS commands)
         endforeach()
         say("check-agents: AGENTS.md, CLAUDE.md, and GEMINI.md are identical regular files")
     elseif(command STREQUAL "audit")
-        find_program(python_tool NAMES python3 python NAMES_PER_DIR NO_CACHE)
+        find_python(python_tool)
         if(NOT python_tool)
             say("audit: skipped, python3 not found")
         elseif(NOT EXISTS "${ROOT_DIR}/scripts/audit-binaries.py")
             say("audit: skipped, this project has no scripts/audit-binaries.py")
         else()
             execute_process(
-                COMMAND "${python_tool}" -I "${ROOT_DIR}/scripts/audit-binaries.py"
+                COMMAND ${python_tool} -I "${ROOT_DIR}/scripts/audit-binaries.py"
                 WORKING_DIRECTORY "${ROOT_DIR}"
                 RESULT_VARIABLE status
             )
@@ -1498,10 +1619,10 @@ foreach(command IN LISTS commands)
         endif()
     elseif(command STREQUAL "info")
         configure_preset()
-        find_program(python_tool NAMES python3 python NAMES_PER_DIR NO_CACHE)
+        find_python(python_tool)
         if(python_tool AND EXISTS "${ROOT_DIR}/scripts/target-info.py")
             execute_process(
-                COMMAND "${python_tool}" -I "${ROOT_DIR}/scripts/target-info.py"
+                COMMAND ${python_tool} -I "${ROOT_DIR}/scripts/target-info.py"
                     "${binary_dir}" "${profile}"
                 WORKING_DIRECTORY "${ROOT_DIR}"
                 RESULT_VARIABLE status
@@ -1515,7 +1636,11 @@ foreach(command IN LISTS commands)
     elseif(command STREQUAL "disasm")
         configure_preset()
         build_config(${profile_config} ${profile})
-        find_program(objdump_tool NAMES llvm-objdump objdump NO_CACHE)
+        find_llvm_tool(objdump_tool llvm-objdump)
+        if(objdump_tool STREQUAL "")
+            unset(objdump_tool)
+            find_program(objdump_tool objdump NO_CACHE)
+        endif()
         if(NOT objdump_tool)
             say("disasm: skipped, llvm-objdump or objdump not found")
         else()
@@ -1623,7 +1748,7 @@ foreach(command IN LISTS commands)
         endforeach()
         list(LENGTH sources c_entry_count)
         if(command STREQUAL "tidy")
-            find_program(tidy_tool clang-tidy NO_CACHE)
+            find_llvm_tool(tidy_tool clang-tidy)
             if(NOT tidy_tool)
                 fail("tidy: clang-tidy not found")
             endif()
@@ -1650,7 +1775,7 @@ foreach(command IN LISTS commands)
             endif()
             say("tidy: no errors")
         else()
-            find_program(clangd_tool clangd NO_CACHE)
+            find_llvm_tool(clangd_tool clangd)
             if(NOT clangd_tool)
                 fail("clangd-check: clangd not found")
             endif()

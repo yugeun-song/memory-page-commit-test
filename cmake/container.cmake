@@ -189,9 +189,10 @@ function(run_in_container)
     endif()
     set(stage "${ROOT_DIR}/build/container")
     pack_sources("${stage}" file_count)
+    executable_files(executables)
     execute_process(
         COMMAND sh -c "${SYNC_SCRIPT}" sh "${copy}" "${ROOT_DIR}" .container-source
-            "remove that directory to start a new copy"
+            "remove that directory to start a new copy" ${executables}
         INPUT_FILE "${stage}/sources.tar"
         OUTPUT_QUIET
         ERROR_VARIABLE sync_error

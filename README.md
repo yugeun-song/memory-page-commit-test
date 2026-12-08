@@ -9,6 +9,12 @@ Demonstrates lazy virtual-memory allocation versus physical page commitment on W
 
 Run `./build.sh -h` (`./build.ps1 -h` on Windows) to see which presets are available on the current host.
 
+The build scripts, IDEs, and `cmake --preset` use the same toolchain discovery.
+A Linux cross preset selects the matching GCC toolchain or uses its sysroot with
+Clang and lld. Override the sysroot with `SYSROOT=<dir>` in the build script or
+`-DCMAKE_SYSROOT=<dir>` in CMake. On Windows, the configure can find Clang and
+Ninja through Visual Studio when they are missing from PATH.
+
 ## Layout
 
 | Path | Contents |
@@ -40,8 +46,9 @@ With no preset, the build driver selects the actual host architecture, OS,
 and native compiler. POSIX hosts use the configured `CC` or the system `cc`.
 Windows uses GNU-driver Clang by default. A missing native preset or tool
 makes the build fail with its cause. For a cross build, name the target preset
-or give `CC=<compiler>` or a Clang `TRIPLE=` explicitly. The compile-and-link probe
-checks the architecture, OS, compiler, and target SDK before building.
+or give `CC=<compiler>` or a Clang `TRIPLE=` explicitly. The compiler reports
+the architecture, OS and toolchain family. CMake and the real build report
+any missing headers or libraries.
 
 ### Shell completion
 

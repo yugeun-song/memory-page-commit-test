@@ -86,27 +86,19 @@ function(runner_prefix out)
 endfunction()
 
 # The debugger of programs that run natively: DEBUGGER when it is set, else gdb, lldb for
-# macos, or the Visual Studio that vswhere finds for windows. Sets <out> to its path, or to ""
-# and <out>_REASON to the cause.
+# macos, or the newest Visual Studio that vswhere finds for windows. Sets <out> to its path, or
+# to "" and <out>_REASON to the cause.
 function(native_debugger out)
     if(DEFINED arg_DEBUGGER)
         set(debugger "${arg_DEBUGGER}")
     elseif(preset_os STREQUAL "windows")
-        find_program(vswhere_tool vswhere PATHS "${VSWHERE_DIR}" NO_CACHE)
-        set(debugger "")
-        if(vswhere_tool)
-            execute_process(
-                COMMAND "${vswhere_tool}" -latest -prerelease -property productPath
-                OUTPUT_VARIABLE debugger
-                OUTPUT_STRIP_TRAILING_WHITESPACE
-                ERROR_QUIET
-            )
-        endif()
-        if(debugger STREQUAL "")
+        visual_studio_files(debuggers "Common7\\IDE\\devenv.exe")
+        if(NOT debuggers)
             set(${out} "" PARENT_SCOPE)
             set(${out}_REASON "no Visual Studio found; set DEBUGGER=<name|path>" PARENT_SCOPE)
             return()
         endif()
+        list(GET debuggers 0 debugger)
     elseif(preset_os STREQUAL "macos")
         set(debugger lldb)
     else()
@@ -206,13 +198,30 @@ endfunction()
 # in batch mode, and prints the backtrace where it crashes. The program reads its input from
 # /dev/null, so that it cannot wait for input that nobody types. Sets <out> to the command,
 # <out>_NAME to the name of the debugger, <out>_TEXT to a form to show, and <out>_REASON when
-# no debugger is found; <out>_TEXT then names the command that the missing debugger would run.
+# no debugger is found; <out>_TEXT then names the command that the missing debugger would run,
+# and <out>_HINT says what that command does.
 function(backtrace_command out program)
     set(program_args ${ARGN})
     list(JOIN program_args " " args_text)
     set(command "")
     set(reason "")
-    if(run_kind STREQUAL "native")
+    if(run_kind STREQUAL "native" AND preset_os STREQUAL "windows" AND NOT DEFINED arg_DEBUGGER)
+        # Visual Studio, the debugger of Windows programs here, has no batch mode, so the text
+        # names the command that opens the program in it, where it stops at the fault.
+        file(RELATIVE_PATH program_rel "${ROOT_DIR}" "${program}")
+        set(text "${BUILD_SCRIPT} debugger ${preset}")
+        if(program_rel MATCHES "^bin/[^/]+/([^/]+)/(.+)\\.exe$")
+            string(APPEND text " TARGET=${CMAKE_MATCH_2}")
+            if(NOT CMAKE_MATCH_1 STREQUAL "debug")
+                string(APPEND text " PROFILE=${CMAKE_MATCH_1}")
+            endif()
+        endif()
+        if(NOT args_text STREQUAL "")
+            string(APPEND text " \"ARGS=${args_text}\"")
+        endif()
+        set(reason "Visual Studio, the debugger of Windows programs here, has no batch mode")
+        set(debugger_name "")
+    elseif(run_kind STREQUAL "native")
         native_debugger(debugger)
         set(debugger_name gdb)
         if(debugger)
@@ -267,6 +276,11 @@ function(backtrace_command out program)
     set(${out}_NAME "${debugger_name}" PARENT_SCOPE)
     set(${out}_TEXT "${text}" PARENT_SCOPE)
     set(${out}_REASON "${reason}" PARENT_SCOPE)
+    if(run_kind STREQUAL "native" AND preset_os STREQUAL "windows" AND NOT DEFINED arg_DEBUGGER)
+        set(${out}_HINT "this opens it in Visual Studio, which stops at the fault" PARENT_SCOPE)
+    else()
+        set(${out}_HINT "with a debugger, this prints it" PARENT_SCOPE)
+    endif()
 endfunction()
 
 # Runs <program> with the arguments that follow it again under a debugger in batch mode, in
@@ -277,7 +291,7 @@ function(print_backtrace label working_dir program)
     if(NOT backtrace_REASON STREQUAL "")
         say("${label}: no backtrace, ${backtrace_REASON}")
         if(NOT backtrace_TEXT STREQUAL "")
-            echo_line("   with a debugger, this prints it: ${backtrace_TEXT}")
+            echo_line("   ${backtrace_HINT}: ${backtrace_TEXT}")
         endif()
         return()
     endif()

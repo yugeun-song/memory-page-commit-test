@@ -19,6 +19,14 @@ set(SIGNAL_DESCRIPTIONS
     "Subprocess killed" KILL
     "Subprocess terminated" TERM
 )
+# The texts that CMake gives the result of a Windows program that an exception ended, such as
+# "Access violation" for STATUS_ACCESS_VIOLATION.
+string(CONCAT WINDOWS_EXCEPTIONS
+    "^(Access violation|Datatype misalignment|In-page error|Invalid handle|"
+    "Noncontinuable exception|Invalid disposition|Array bounds exceeded|Stack overflow|"
+    "Illegal instruction|Privileged instruction|Integer divide-by-zero|Integer overflow|"
+    "Floating-point [a-z -]+)$"
+)
 
 # Appends <text> to the list named <list_name> when it names an error. Lines that only repeat
 # an earlier error, such as "collect2: error: ld returned 1 exit status", stay out.
@@ -239,6 +247,12 @@ function(exit_text out result)
         set(${out} "could not start: ${result}" PARENT_SCOPE)
         set(${out}_SHORT "not started" PARENT_SCOPE)
         set(${out}_SIGNAL FALSE PARENT_SCOPE)
+        return()
+    elseif(signal STREQUAL "" AND CMAKE_HOST_WIN32 AND result MATCHES "${WINDOWS_EXCEPTIONS}")
+        # A Windows program that crashes ends with an exception, which CMake names.
+        set(${out} "crashed: ${result}" PARENT_SCOPE)
+        set(${out}_SHORT "${result}" PARENT_SCOPE)
+        set(${out}_SIGNAL TRUE PARENT_SCOPE)
         return()
     elseif(signal STREQUAL "")
         set(${out} "ended abnormally: ${result}" PARENT_SCOPE)

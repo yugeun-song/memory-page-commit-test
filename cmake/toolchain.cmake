@@ -1,8 +1,57 @@
-# project() checks the compiler with a small program and fails with a generic message when the
-# toolchain cannot build for the target. This check runs before project(): it builds a small
-# program with the compiler, target, sysroot and flags of the build, and when that fails, it
-# stops the configure with what the toolchain lacks and the output of the compiler.
-if(NOT CMAKE_C_COMPILER)
+# Resolve the preset before project(). Only doctor runs the separate runtime check.
+include("${CMAKE_CURRENT_LIST_DIR}/host.cmake")
+host_platform(toolchain_host_arch toolchain_host_os)
+
+# A preset names its compiler, such as gcc or clang, and leaves out what depends on the host,
+# such as the path of the compiler and the sysroot and the linker of a cross build. Every
+# configure of a preset finds them here, so that the build script, Visual Studio and cmake
+# --preset build it with the same toolchain. PROJECT_CC is a compiler that the user named.
+if(EXPECTED_PRESET MATCHES "^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+$")
+    resolve_preset_toolchain(toolchain "${EXPECTED_PRESET}" "${CMAKE_C_COMPILER}" "${PROJECT_CC}"
+        "${CMAKE_C_COMPILER_TARGET}" "${CMAKE_EXE_LINKER_FLAGS}" "${CMAKE_SYSROOT}"
+    )
+    if(toolchain_COMPILER STREQUAL "" AND DEFINED TOOLCHAIN_CAUSE_FILE)
+        file(WRITE "${TOOLCHAIN_CAUSE_FILE}" "${toolchain_REASON}")
+        return()
+    elseif(toolchain_COMPILER STREQUAL "")
+        message(FATAL_ERROR
+            "this toolchain cannot build programs for ${EXPECTED_PRESET}: ${toolchain_REASON}"
+        )
+    endif()
+    set(CMAKE_C_COMPILER "${toolchain_COMPILER}")
+    set(CMAKE_EXE_LINKER_FLAGS "${toolchain_LINK_FLAGS}")
+    set(CMAKE_SYSROOT "${toolchain_SYSROOT}")
+    # The doctor command of build.cmake runs this file as a script, which has no cache.
+    if(NOT CMAKE_SCRIPT_MODE_FILE)
+        set(CMAKE_C_COMPILER "${toolchain_COMPILER}" CACHE STRING "C compiler" FORCE)
+        set(CMAKE_EXE_LINKER_FLAGS "${toolchain_LINK_FLAGS}" CACHE STRING
+            "Flags used by the linker during all build types." FORCE
+        )
+        set(CMAKE_SYSROOT "${toolchain_SYSROOT}" CACHE STRING "Sysroot of the target" FORCE)
+        if(NOT toolchain_RC_COMPILER STREQUAL "" AND NOT CMAKE_RC_COMPILER)
+            set(CMAKE_RC_COMPILER "${toolchain_RC_COMPILER}" CACHE FILEPATH "RC compiler")
+        endif()
+    endif()
+endif()
+# The presets source no developer environment of Visual Studio, which would put its ninja on
+# PATH, so a Windows host without another ninja uses the one of the newest Visual Studio.
+if(CMAKE_GENERATOR MATCHES "^Ninja" AND NOT CMAKE_MAKE_PROGRAM AND NOT CMAKE_SCRIPT_MODE_FILE)
+    unset(toolchain_ninja)
+    # CMakeNinjaFindMake.cmake looks for these names.
+    find_program(toolchain_ninja NAMES ninja-build ninja samu NAMES_PER_DIR NO_CACHE)
+    if(NOT toolchain_ninja AND toolchain_host_os STREQUAL "windows")
+        visual_studio_files(toolchain_ninjas
+            "Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\Ninja\\ninja.exe"
+        )
+        if(toolchain_ninjas)
+            list(GET toolchain_ninjas 0 toolchain_ninja)
+            set(CMAKE_MAKE_PROGRAM "${toolchain_ninja}" CACHE FILEPATH
+                "Program used to build from build.ninja files." FORCE
+            )
+        endif()
+    endif()
+endif()
+if(NOT DEFINED TOOLCHAIN_CAUSE_FILE OR NOT CMAKE_C_COMPILER)
     return()
 endif()
 
@@ -23,24 +72,34 @@ if(NOT toolchain_compiler)
 endif()
 get_filename_component(toolchain_compiler_name "${toolchain_compiler}" NAME_WE)
 
+separate_arguments(toolchain_compile_flags NATIVE_COMMAND "${CMAKE_C_FLAGS}")
+set(toolchain_target_flags ${toolchain_compile_flags})
+if(CMAKE_SYSROOT)
+    list(APPEND toolchain_target_flags "--sysroot=${CMAKE_SYSROOT}")
+endif()
+detect_compiler_target(toolchain_actual "${toolchain_compiler}" "${CMAKE_C_COMPILER_TARGET}"
+    ${toolchain_target_flags}
+)
+if(toolchain_actual_ERROR)
+    file(WRITE "${TOOLCHAIN_CAUSE_FILE}" "${toolchain_actual_ERROR}")
+    return()
+elseif(EXPECTED_PRESET AND NOT toolchain_actual STREQUAL EXPECTED_PRESET)
+    file(WRITE "${TOOLCHAIN_CAUSE_FILE}"
+        "${toolchain_compiler} reports ${toolchain_actual}, but ${EXPECTED_PRESET} was requested"
+    )
+    return()
+endif()
 set(toolchain_dir "${CMAKE_BINARY_DIR}/CMakeFiles/toolchain-check")
 file(MAKE_DIRECTORY "${toolchain_dir}")
-include("${CMAKE_CURRENT_LIST_DIR}/host.cmake")
-preset_source_guard(preset_guard "${EXPECTED_PRESET}")
 file(WRITE "${toolchain_dir}/probe.c"
-    "${preset_guard}#include <stdio.h>\n\nint main(void)\n{\n    return puts(\"\") == EOF;\n}\n"
+    "#include <stdio.h>\n\nint main(void)\n{\n    return puts(\"\") == EOF;\n}\n"
 )
 set(toolchain_command "${toolchain_compiler}")
 if(CMAKE_C_COMPILER_TARGET)
     list(APPEND toolchain_command "--target=${CMAKE_C_COMPILER_TARGET}")
 endif()
-if(CMAKE_SYSROOT)
-    list(APPEND toolchain_command "--sysroot=${CMAKE_SYSROOT}")
-endif()
-separate_arguments(toolchain_flags NATIVE_COMMAND
-    "${CMAKE_C_FLAGS} ${CMAKE_EXE_LINKER_FLAGS}"
-)
-list(APPEND toolchain_command ${toolchain_flags})
+separate_arguments(toolchain_link_flags NATIVE_COMMAND "${CMAKE_EXE_LINKER_FLAGS}")
+list(APPEND toolchain_command ${toolchain_target_flags} ${toolchain_link_flags})
 set(is_windows_target FALSE)
 if(CMAKE_SYSTEM_NAME STREQUAL "Windows"
    AND (toolchain_compiler_name MATCHES "^clang" OR EXPECTED_PRESET MATCHES "-windows-clang$"))
@@ -129,14 +188,4 @@ elseif(toolchain_output MATCHES "cannot open ([^ :']+): [Nn]o such file")
 else()
     set(toolchain_cause "${CMAKE_C_COMPILER} cannot build a small program")
 endif()
-# The doctor command of build.cmake runs this file as a script and reads the cause from there.
-if(DEFINED TOOLCHAIN_CAUSE_FILE)
-    file(WRITE "${TOOLCHAIN_CAUSE_FILE}" "${toolchain_cause}")
-    return()
-endif()
-list(JOIN toolchain_command " " toolchain_text)
-message(FATAL_ERROR
-    "${toolchain_title}: ${toolchain_cause}.\n"
-    "The check ran: ${toolchain_text}\n"
-    "${toolchain_output}"
-)
+file(WRITE "${TOOLCHAIN_CAUSE_FILE}" "${toolchain_cause}")
