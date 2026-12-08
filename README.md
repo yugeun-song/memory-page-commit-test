@@ -36,6 +36,13 @@ Built binaries go to `bin/<preset>/<mode>/MemoryPageCommitTest` (`.exe` and `.pd
 
 On Windows, `./build.ps1` takes the same commands and defaults to `x86_64-windows-clang`; Visual Studio 2022+ can also open the root as a CMake folder. `#pragma comment(lib, "psapi.lib")` in `main.c` links the Windows process status API.
 
+### Shell completion
+
+Run `source scripts/shell-completion.sh` in Bash or Zsh from the repository, or
+`. .\scripts\shell-completion.ps1` in PowerShell. Then use Tab after `build.sh`
+or `build.ps1` for commands, presets, options and values such as `TARGET=` and
+`PROFILE=`. Bash and Zsh also complete paths for image and SDK options.
+
 ### Build types
 
 Compiles as GNU11 (`-std=gnu11`) with `-Wall -Wextra -pedantic -Wshadow -Wno-unused-parameter -Wformat -Werror=format-security`.
