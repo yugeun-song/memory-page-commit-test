@@ -63,7 +63,7 @@ python3 scripts/tools.py index    # editor indexes from an existing build
 ./build.sh all CONTAINER=alpine   # build in an Alpine (musl) container; also debian, fedora
 ./build.sh -h                     # list all commands, variables, and host presets
 
-./bin/x86_64-linux-gcc/debug/MemoryPageCommitTest
+./bin/x86_64-linux-gcc/debug/MemoryPageCommitTest [size_in_bytes]
 ```
 
 On Windows, `./build.ps1` takes the same commands and defaults to `x86_64-windows-clang`; Visual Studio 2022+ can also open the root as a CMake folder. `#pragma comment(lib, "psapi.lib")` in `main.c` links the Windows process status API.
@@ -124,11 +124,11 @@ a full-system guest with enough memory for the 4 GiB commit phase.
 ## Verification
 
 - `python3 scripts/tools.py --help` lists binary, formatting, and static checks.
-- `MemoryPageCommitTest` is interactive (`getchar()` between phases) and commits 4 GiB of RAM, so use `scripts/runtime.py run <path>` when you are ready to run it manually.
+- `MemoryPageCommitTest` is interactive (`getchar()` between phases) and defaults to 4 GiB of RAM (pass an optional byte count as the first argument to override the allocation size), so use `scripts/runtime.py run <path>` when you are ready to run it manually.
 
 ## Test phases
 
-1. **Lazy Allocation Test**: allocates 4 GiB of virtual memory (`mmap` / `VirtualAlloc`) and reports physical memory (RSS / Working Set) before touching pages.
+1. **Lazy Allocation Test**: allocates 4 GiB by default (or the byte size passed in `argv[1]`) of virtual memory (`mmap` / `VirtualAlloc`) and reports physical memory (`/proc/self/smaps_rollup` RSS and PSS with `/proc/self/statm` fallback on Linux; `Working Set` on Windows) before touching pages.
 2. **Force Commit Test**: touches one byte per 4 KiB page to trigger page faults and commit physical memory, then releases the mapping.
 
 ## Coding style
