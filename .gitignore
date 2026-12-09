@@ -124,3 +124,5 @@ CRUSH.md
 HERMES.md
 QWEN.md
 WARP.md
+
+__pycache__/

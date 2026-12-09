@@ -1,5 +1,4 @@
-# The doctor command of build.cmake: for each preset, what this host has and lacks to build,
-# run and debug its programs, with the command that installs each missing tool.
+# The doctor command reports build prerequisites and how to install missing tools.
 
 # The package managers that the install commands use, in the order that doctor looks for them,
 # and the install command of each.
@@ -18,29 +17,22 @@ set(PACKAGES_ninja ninja ninja-build ninja-build ninja samurai ninja)
 set(PACKAGES_gcc gcc gcc gcc gcc gcc gcc)
 set(PACKAGES_clang clang clang clang clang clang llvm)
 set(PACKAGES_lld lld lld lld lld lld llvm)
-set(PACKAGES_gdb gdb gdb gdb gdb gdb gdb)
 set(PACKAGES_libc glibc libc6-dev glibc-devel glibc-devel musl-dev -)
-set(PACKAGES_qemu_user qemu-user qemu-user qemu-user qemu-linux-user qemu-@arch@ -)
 set(PACKAGES_qemu_binfmt qemu-user-static-binfmt qemu-user-static qemu-user-static - - -)
 set(PACKAGES_podman podman podman podman podman podman -)
 set(PACKAGES_aarch64_gcc
     aarch64-linux-gnu-gcc gcc-aarch64-linux-gnu gcc-aarch64-linux-gnu - - -
 )
 set(PACKAGES_aarch64_libc aarch64-linux-gnu-glibc libc6-dev-arm64-cross - - - -)
-set(PACKAGES_aarch64_gdb gdb gdb-multiarch gdb gdb gdb-multiarch -)
 set(PACKAGES_riscv64_gcc
     riscv64-linux-gnu-gcc gcc-riscv64-linux-gnu gcc-riscv64-linux-gnu - - -
 )
 set(PACKAGES_riscv64_libc riscv64-linux-gnu-glibc libc6-dev-riscv64-cross - - - -)
-set(PACKAGES_riscv64_gdb gdb gdb-multiarch gdb gdb gdb-multiarch -)
 set(PACKAGES_x86_64_gcc - gcc-x86-64-linux-gnu gcc-x86_64-linux-gnu - - -)
 set(PACKAGES_x86_64_libc - libc6-dev-amd64-cross - - - -)
-set(PACKAGES_x86_64_gdb gdb gdb-multiarch gdb gdb gdb-multiarch -)
-set(PACKAGES_riscv32_gdb gdb gdb-multiarch gdb gdb gdb-multiarch -)
 
-# The directory of the programs that doctor builds, and how long one may run.
+# Temporary directory for the explicit build diagnostics.
 set(DOCTOR_DIR "${ROOT_DIR}/build/doctor")
-set(DOCTOR_RUN_SECONDS 60)
 # The width of the item names in the report. An item line starts with two spaces, and its
 # text follows the name and one more space; the lines under an item start where that text does.
 set(DOCTOR_LABEL_WIDTH 12)
@@ -242,9 +234,9 @@ function(doctor_preset out name)
 
     # A clang build for another system takes the headers and libraries from a sysroot; a gcc
     # cross compiler has its own.
-    set(runner_sysroot "${sysroot}")
-    if(runner_sysroot STREQUAL "")
-        set(runner_sysroot "$ENV{SYSROOT}")
+    set(target_sysroot "${sysroot}")
+    if(target_sysroot STREQUAL "")
+        set(target_sysroot "$ENV{SYSROOT}")
     endif()
     if(NOT need_SYSROOT_PROBLEM STREQUAL "")
         # The sysroot of another system holds headers and libraries from an install of it.
@@ -262,18 +254,18 @@ function(doctor_preset out name)
         endif()
         doctor_item(lines sysroot "missing: ${need_SYSROOT_PROBLEM}" ${hint})
     elseif(NOT need_SYSROOT STREQUAL "")
-        set(runner_sysroot "${need_SYSROOT}")
+        set(target_sysroot "${need_SYSROOT}")
         doctor_item(lines sysroot "${need_SYSROOT}")
-    elseif(NOT compiler_path STREQUAL "" AND NOT is_native AND runner_sysroot STREQUAL "")
+    elseif(NOT compiler_path STREQUAL "" AND NOT is_native AND target_sysroot STREQUAL "")
         execute_process(
             COMMAND "${compiler_path}" -print-sysroot
-            OUTPUT_VARIABLE runner_sysroot
+            OUTPUT_VARIABLE target_sysroot
             OUTPUT_STRIP_TRAILING_WHITESPACE
             ERROR_QUIET
         )
-        if(NOT runner_sysroot STREQUAL "")
+        if(NOT target_sysroot STREQUAL "")
             get_filename_component(compiler_name "${compiler_path}" NAME)
-            doctor_item(lines sysroot "${runner_sysroot} (of ${compiler_name})")
+            doctor_item(lines sysroot "${target_sysroot} (of ${compiler_name})")
         endif()
     endif()
 
@@ -289,11 +281,9 @@ function(doctor_preset out name)
         endif()
     endforeach()
 
-    set(probe_program "")
     if(toolchain_problem STREQUAL "")
         doctor_toolchain_check(cause ${name} "${compiler_path}")
         if(cause STREQUAL "")
-            set(probe_program "${cause_PROGRAM}")
             doctor_item(lines "C library" "builds and links a small program")
         else()
             if(problem STREQUAL "")
@@ -322,94 +312,10 @@ function(doctor_preset out name)
         doctor_item(lines "C library" "not checked, because ${toolchain_problem}")
     endif()
 
-    if(DEFINED qemu_sysroot)
-        set(runner_sysroot "${qemu_sysroot}")
-    endif()
-    if(DEFINED arg_RUNNER)
-        resolve_runner(runner "${arg_RUNNER}")
-    else()
-        set(runner_options "")
-        if(DEFINED arg_QEMU_USER AND preset_os STREQUAL "linux")
-            list(APPEND runner_options FORCE_QEMU)
-        endif()
-        select_runner(runner ${preset_arch} ${preset_os} ${host_arch} ${host_os_lower}
-            "${runner_sysroot}" ${runner_options}
-        )
-    endif()
-    # The small program of the toolchain check shows whether the runner starts programs of
-    # the toolchain; a windows program is left out, because its name lacks .exe.
-    set(start_problem "")
-    if(NOT probe_program STREQUAL "" AND runner_KIND MATCHES "^(native|qemu-user|emulator)$"
-       AND NOT preset_os STREQUAL "windows")
-        execute_process(
-            COMMAND ${runner_COMMAND} "${probe_program}"
-            OUTPUT_QUIET
-            ERROR_QUIET
-            TIMEOUT ${DOCTOR_RUN_SECONDS}
-            RESULT_VARIABLE result
-        )
-        if(NOT result EQUAL 0)
-            exit_text(how "${result}")
-            set(start_problem "the small program of the toolchain check ${how}")
-        endif()
-    endif()
     file(REMOVE_RECURSE "${DOCTOR_DIR}")
-    set(start_lines "")
-    if(NOT start_problem STREQUAL "")
-        set(start_lines "but ${start_problem}")
-    endif()
-    if(runner_KIND STREQUAL "native")
-        doctor_item(lines runner "native" ${start_lines})
-        set(run_text "runs natively")
-        native_debugger(debugger)
-        set(hint "")
-        if(NOT debugger AND preset_cc STREQUAL "gcc" AND NOT preset_os MATCHES "^(windows|macos)$")
-            install_text(hint gdb "${preset_arch}" "set DEBUGGER=<name|path>")
-        endif()
-        if(debugger)
-            doctor_item(lines debugger "${debugger}")
-        else()
-            doctor_item(lines debugger "missing: ${debugger_REASON}" ${hint})
-        endif()
-    elseif(runner_KIND STREQUAL "qemu-user")
-        list(JOIN runner_COMMAND " " runner_text)
-        doctor_item(lines runner "qemu-user: ${runner_text}" ${start_lines})
-        list(GET runner_COMMAND 0 qemu)
-        get_filename_component(qemu "${qemu}" NAME)
-        set(run_text "runs under ${qemu}")
-        qemu_debugger(debugger ${preset_arch})
-        if(debugger)
-            doctor_item(lines debugger "${debugger} (${preset_arch} through QEMU user mode)")
-        elseif(debugger_KIND STREQUAL "lldb")
-            doctor_item(lines debugger "missing: ${debugger_REASON}")
-        else()
-            install_text(hint ${preset_arch}_gdb "${preset_arch}" "set DEBUGGER=<name|path>")
-            doctor_item(lines debugger "missing: ${debugger_REASON}" "${hint}")
-        endif()
-    elseif(runner_KIND STREQUAL "emulator")
-        list(JOIN runner_COMMAND " " runner_text)
-        doctor_item(lines runner "${runner_text}" ${start_lines})
-        set(run_text "runs under ${runner_text}")
-    elseif(runner_KIND STREQUAL "none")
-        set(run_text "cannot run here")
-        if(runner_REASON MATCHES "^qemu-")
-            install_text(hint qemu_user "${preset_arch}" "install qemu user mode")
-            doctor_item(lines runner "missing: ${runner_REASON}" "${hint}")
-        else()
-            doctor_item(lines runner "none: ${runner_REASON}")
-        endif()
-        if(DEFINED arg_RUNNER)
-            set(problem "${runner_REASON}")
-        endif()
-    else()
-        message(FATAL_ERROR "internal error: unknown runner '${runner_KIND}' of ${name}")
-    endif()
-    if(NOT start_problem STREQUAL "")
-        set(run_text "but its programs do not run here")
-    endif()
 
     if(problem STREQUAL "")
-        echo_line("${name}: builds, ${run_text}${lines}")
+        echo_line("${name}: builds${lines}")
         set(${out} TRUE PARENT_SCOPE)
     else()
         echo_line("${name}: cannot build, ${problem}${lines}")

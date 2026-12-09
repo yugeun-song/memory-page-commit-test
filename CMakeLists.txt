@@ -68,7 +68,7 @@ function(add_program path)
             VERBATIM
         )
     endif()
-    record_program("${ARG_NAME}")
+    record_program("${ARG_NAME}" NO_TEST)
     report("source" "${path} (${ARG_NAME})")
 endfunction()
 

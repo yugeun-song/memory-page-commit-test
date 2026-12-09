@@ -56,21 +56,15 @@ incremental, and a file deleted in the checkout leaves the copy too. The contain
 directory of the host and no network, and @end_text@.
 
 programs  @ROOT_DIR@/bin/<preset>/<mode>/, the same path on the host
-needs     cmake, ninja and the compiler of the preset in the image; gdb for the debugger
-          command and for the backtrace of a crash. The images of
-          containers/<name>.Containerfile have them, and a change to that file builds the
-          image again. CONTAINER_ARCH=<arch> runs a container of another architecture through
-          the qemu-user binfmt of the host.
+needs     cmake, ninja and the target compiler. CONTAINER_ARCH=<arch> selects
+          another architecture through the host's qemu-user binfmt.
+
 images    localhost/@CONTAINER_IMAGE_NAME@-<name>:<arch>-<hash>, labeled @CONTAINER_LABEL@;
           '@CONTAINER_ENGINE@ images --filter label=@CONTAINER_LABEL@' lists them
 
 examples
-  @BUILD_SCRIPT@ check
-                every mode of the default preset, then its tests
-  @BUILD_SCRIPT@ run TARGET=@EXAMPLE_TARGET@
-                build one program and run it
-  @BUILD_SCRIPT@ debugger TARGET=@EXAMPLE_TARGET@
-                start gdb on that program in this terminal
+  @BUILD_SCRIPT@ debug
+                build the default preset in the container
   @BUILD_SCRIPT@ doctor
                 what this image lacks for each preset, and how to install it
 
@@ -133,7 +127,6 @@ function(run_in_container)
     if(NOT host_os STREQUAL "Linux")
         fail("CONTAINER works on a linux host, not on ${host_os}")
     endif()
-    refuse_local_commands("a container")
     container_engine(engine)
     if(engine STREQUAL "")
         install_text(hint podman "${host_arch}" "install podman")

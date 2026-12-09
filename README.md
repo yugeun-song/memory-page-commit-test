@@ -47,7 +47,7 @@ An explicit `LTO=on` fails if CMake cannot link with LTO.
 |---|---|
 | `main.c` | 4 GiB lazy-allocation and force-commit test (`MemoryPageCommitTest`) |
 | `CMakeLists.txt`, `CMakePresets.json` | target configuration and presets |
-| `build.cmake`, `build.sh`, `build.ps1`, `cmake/`, `containers/` | CMake build driver, target probes, flag tables, runners, and container images shared with `c-programming` |
+| `build.cmake`, `build.sh`, `build.ps1`, `cmake/`, `containers/` | CMake build driver, target probes, flag tables and build container images shared with `c-programming` |
 | `scripts/` | binary audits, source checks, and the QEMU debugger launcher |
 
 Built binaries go to `bin/<preset>/<mode>/MemoryPageCommitTest` (`.exe` and `.pdb` on Windows) and intermediates to `build/<preset>/`.
@@ -58,7 +58,7 @@ Built binaries go to `bin/<preset>/<mode>/MemoryPageCommitTest` (`.exe` and `.pd
 ./build.sh                        # debug and sanitize builds (one Ninja job per CPU)
 ./build.sh release                # -O2, hardened, PIE, LTO
 ./build.sh x86_64-linux-clang     # select another preset
-./build.sh index                  # compile_commands.json, tags, cscope.out
+python3 scripts/tools.py index    # editor indexes from an existing build
 ./build.sh doctor                 # what each preset lacks here, with install commands
 ./build.sh all CONTAINER=alpine   # build in an Alpine (musl) container; also debian, fedora
 ./build.sh -h                     # list all commands, variables, and host presets
@@ -83,6 +83,9 @@ Run `source scripts/shell-completion.sh` in Bash or Zsh from the repository, or
 or `build.ps1` for commands, presets, options and values such as `TARGET=` and
 `PROFILE=`. Bash and Zsh also complete paths for image and SDK options.
 
+With `argcomplete` installed, the same Bash or Zsh script enables Tab completion
+for `./scripts/runtime.py` and `./scripts/tools.py` when run from the checkout.
+
 ### Build types
 
 Compiles as GNU11 (`-std=gnu11`) with `-Wall -Wextra -pedantic -Wshadow -Wno-unused-parameter -Wformat -Werror=format-security`.
@@ -93,34 +96,35 @@ Compiles as GNU11 (`-std=gnu11`) with `-Wall -Wextra -pedantic -Wshadow -Wno-unu
 
 ### Commands
 
-`all`, `debug`, `sanitize`, `release`, `run`, `debugger`, `index`, `compdb`, `clean-index`, `clean`, `distclean`, `unused`, `format`, `format-check`, `check-column-limit`, `check-asm`, `check-agents`, `info`, `disasm`, `audit`, `check`, `tidy`, `clangd-check`, `doctor`, `list`, and `-h`. A wrong argument ends with one `error:` line, a failed build ends with a `=> cause:` block, and a crash under `run` prints the signal and a backtrace from the selected debugger (through `qemu-<arch> -g` for `aarch64` and `riscv64`). The `c-programming` README describes these and `CONTAINER` in full. Once `index` writes `compile_commands.json`, later builds refresh it automatically when flags change.
+Use `./build.sh -h` for build profiles and options. `check` builds every
+supported profile. Use `python3 scripts/runtime.py --help` for execution and
+debugging and `python3 scripts/tools.py --help` for source and binary checks.
+A failed build reports the cause from the compiler or linker.
 
 ### Cross-architecture runs and debugging
 
-Use `doctor` to see whether the compiler, runtime and debugger are available for a
-preset. `debugger` builds the program and opens a debug session in one command.
+Use `doctor` to check the compiler and SDK. Build the executable before starting the debugger.
 On a Linux host, it starts QEMU user mode automatically for a different CPU.
 
 ```sh
 ./build.sh doctor aarch64-linux-clang
-./build.sh debugger aarch64-linux-clang TARGET=MemoryPageCommitTest DEBUGGER=lldb
+./build.sh debug aarch64-linux-clang
+python3 scripts/runtime.py debug bin/aarch64-linux-clang/debug/MemoryPageCommitTest
 ```
 
-Set `QEMU_SYSROOT=<dir>` when the guest libraries are separate from the compiler
-sysroot. `QEMU_USER=on` also emulates a matching Linux CPU. `RUNNER=<command>` lets
-`run` use another launcher such as Wine. The project has no registered runtime
+Set `--sysroot <dir>` when the guest libraries are separate from the compiler
+sysroot. `--qemu-user` also emulates a matching Linux CPU. `--runner <command>` selects a launcher such as Wine. The project has no registered runtime
 tests, so `check` still builds the test without running it.
 
-To attach a debugger in a second terminal, use `GDB_SOCKET=<new path>` without
-`DEBUGGER`. The command prints the socket and the executable path. Break at `main`
+To attach a debugger in a second terminal, pass `--socket <new path>` to the runtime CLI. The command prints the socket and the executable path. Break at `main`
 to inspect the program before it allocates pages. For measurements of physical
 memory on another architecture, run the program in the target OS, for example in
 a full-system guest with enough memory for the 4 GiB commit phase.
 
 ## Verification
 
-- `./build.sh audit format-check check-column-limit tidy clangd-check` checks binary properties, formatting, and static diagnostics.
-- `MemoryPageCommitTest` is interactive (`getchar()` between phases) and commits 4 GiB of RAM, so `./build.sh check` builds all linkable modes without auto-running it.
+- `python3 scripts/tools.py --help` lists binary, formatting, and static checks.
+- `MemoryPageCommitTest` is interactive (`getchar()` between phases) and commits 4 GiB of RAM, so use `scripts/runtime.py run <path>` when you are ready to run it manually.
 
 ## Test phases
 
