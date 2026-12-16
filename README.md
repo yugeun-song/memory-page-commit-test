@@ -100,6 +100,7 @@ Use `./build.sh -h` for build profiles and options. `check` builds every
 supported profile. Use `python3 scripts/runtime.py --help` for execution and
 debugging and `python3 scripts/tools.py --help` for source and binary checks.
 A failed build reports the cause from the compiler or linker.
+Python users can pass the same build arguments to `python3 scripts/build.py`.
 
 ### Cross-architecture runs and debugging
 
@@ -111,6 +112,18 @@ On a Linux host, it starts QEMU user mode automatically for a different CPU.
 ./build.sh debug aarch64-linux-clang
 python3 scripts/runtime.py debug bin/aarch64-linux-clang/debug/MemoryPageCommitTest
 ```
+
+Use `debug.sh` or `debug.ps1` for an existing binary. Use `build-debug.sh`,
+`build-debug.ps1`, or `python3 scripts/build_debug.py` with a preset and
+`MemoryPageCommitTest` to build and debug in one step. Use `--profile` to change
+the build profile from Debug, and append `-- 4096` to test with 4096 bytes.
+
+On Windows, the runtime CLI runs Windows executables directly. For a Linux
+build made with `build.ps1 WSL`, pass `--wsl` or `--wsl-distro <name>` to
+`scripts/runtime.py` or a debug wrapper. Supply a Linux path relative to the
+WSL copy, and pass `--wsl-dir <dir>` if the build used a custom `WSL_DIR`.
+To copy, build and debug in one command, run
+`.\build-debug.ps1 x86_64-linux-gcc MemoryPageCommitTest --wsl -- 4096`.
 
 Set `--sysroot <dir>` when the guest libraries are separate from the compiler
 sysroot. `--qemu-user` also emulates a matching Linux CPU. `--runner <command>` selects a launcher such as Wine. The project has no registered runtime

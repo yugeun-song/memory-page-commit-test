@@ -78,6 +78,17 @@ _project_completion_path_option()
     esac
 }
 
+_project_debug_candidates()
+{
+    local launcher=$1
+    case "$launcher" in
+        build-debug.sh|build_debug.py) printf '%s\n' --profile ;;
+        debug.sh) printf '%s\n' --preset ;;
+    esac
+    printf '%s\n' --qemu-user --sysroot --cpu \
+        --debugger --connect --socket --wsl --wsl-distro --wsl-dir --help
+}
+
 if [ -n "${ZSH_VERSION-}" ]; then
     if ! type compdef >/dev/null 2>&1; then
         autoload -Uz compinit
@@ -113,6 +124,23 @@ if [ -n "${ZSH_VERSION-}" ]; then
     }
     if [ -f "$_project_completion_root/build.cmake" ]; then
         compdef _project_zsh_completion build.sh ./build.sh
+        _project_zsh_debug_completion()
+        {
+            local command_path=${words[1]} launcher=${words[1]##*/}
+            case "$launcher" in
+                build_debug.py) command_path=${command_path%/*}/../build.sh ;;
+            esac
+            _project_completion_build_dir "$command_path" >/dev/null || { _files; return; }
+            if [[ "$PREFIX" == -* ]]; then
+                local -a options
+                options=("${(@f)$(_project_debug_candidates "$launcher")}")
+                compadd -- "${options[@]}"
+            else
+                _files
+            fi
+        }
+        compdef _project_zsh_debug_completion debug.sh ./debug.sh build-debug.sh ./build-debug.sh \
+            ./scripts/build_debug.py scripts/build_debug.py
     else
         compdef _project_zsh_completion make
     fi
@@ -153,13 +181,30 @@ else
     }
     if [ -f "$_project_completion_root/build.cmake" ]; then
         complete -o default -F _project_bash_completion build.sh ./build.sh
+        _project_bash_debug_completion()
+        {
+            local command_path=$1 launcher=${1##*/} candidate
+            COMPREPLY=()
+            case "$launcher" in
+                build_debug.py) command_path=${command_path%/*}/../build.sh ;;
+            esac
+            _project_completion_build_dir "$command_path" >/dev/null || return
+            [[ "$2" == -* ]] || return
+            while IFS= read -r candidate; do
+                if [[ "$candidate" == "$2"* ]]; then
+                    COMPREPLY+=("$candidate")
+                fi
+            done < <(_project_debug_candidates "$launcher")
+        }
+        complete -o default -F _project_bash_debug_completion debug.sh ./debug.sh \
+            build-debug.sh ./build-debug.sh ./scripts/build_debug.py scripts/build_debug.py
     else
         complete -o default -F _project_bash_completion make
     fi
 fi
 if command -v register-python-argcomplete >/dev/null 2>&1; then
     _project_completion_shell=bash
-    if [ -n "@{ZSH_VERSION-}" ]; then
+    if [ -n "${ZSH_VERSION-}" ]; then
         _project_completion_shell=zsh
     fi
     for _project_cli in runtime.py tools.py; do

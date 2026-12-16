@@ -125,7 +125,11 @@ def mode_directories(bin_root):
 
         target_name, _, mode = directory.name.rpartition('-')
         target = TARGET_RE.fullmatch(target_name)
-        if target and mode in MODES and not (bin_root / target_name / mode / 'programs.json').is_file():
+        if (
+            target
+            and mode in MODES
+            and not (bin_root / target_name / mode / 'programs.json').is_file()
+        ):
             yield directory, target['arch'], target['cc'], mode
 
 
@@ -135,7 +139,8 @@ def readelf_for(arch, family):
         for directory in os.get_exec_path():
             versions = sorted(
                 (
-                    path for path in Path(directory).glob('llvm-readelf-*')
+                    path
+                    for path in Path(directory).glob('llvm-readelf-*')
                     if path.name.rsplit('-', 1)[1].isdigit()
                 ),
                 key=lambda path: int(path.name.rsplit('-', 1)[1]),
@@ -180,6 +185,20 @@ def main():
             print(f'{mode_label}: no programs.json; build this mode again to audit it')
             stale += 1
             continue
+        elf_paths = []
+        for path in sorted(mode_dir.rglob('*')):
+            if (
+                not path.is_file()
+                or path.name in NOT_PROGRAMS
+                or path.name.endswith(NOT_PROGRAM_SUFFIXES)
+            ):
+                continue
+            if not is_elf(path):
+                skipped += 1
+                continue
+            elf_paths.append(path)
+        if not elf_paths:
+            continue
         key = (arch, cc)
         if key not in tools:
             tools[key] = readelf_for(arch, cc)
@@ -192,16 +211,7 @@ def main():
         manifest = json.loads(manifest_path.read_text())
         facts_by_path = {entry['path']: entry for entry in manifest.get('programs', [])}
         sanitizers = [name for name in manifest.get('sanitize', '').split(',') if name]
-        for path in sorted(mode_dir.rglob('*')):
-            if (
-                not path.is_file()
-                or path.name in NOT_PROGRAMS
-                or path.name.endswith(NOT_PROGRAM_SUFFIXES)
-            ):
-                continue
-            if not is_elf(path):
-                skipped += 1
-                continue
+        for path in elf_paths:
             relative = path.relative_to(mode_dir).as_posix()
             facts = facts_by_path.get(relative, {})
             errors = audit(tool, path, arch, cc, mode, facts, sanitizers)
