@@ -47,7 +47,7 @@ An explicit `LTO=on` fails if CMake cannot link with LTO.
 |---|---|
 | `main.c` | 4 GiB lazy-allocation and force-commit test (`MemoryPageCommitTest`) |
 | `CMakeLists.txt`, `CMakePresets.json` | target configuration and presets |
-| `build.cmake`, `build.sh`, `build.ps1`, `cmake/`, `containers/` | CMake build driver, target probes, flag tables and build container images shared with `c-programming` |
+| `build.cmake`, `build.sh`, `build.ps1`, `debug.sh`, `debug.ps1`, `build-debug.sh`, `build-debug.ps1`, `cmake/`, `containers/` | CMake build driver, debug wrappers, target probes, flag tables and build container images shared with `c-programming` |
 | `scripts/` | binary audits, source checks, and the QEMU debugger launcher |
 
 Built binaries go to `bin/<preset>/<mode>/MemoryPageCommitTest` (`.exe` and `.pdb` on Windows) and intermediates to `build/<preset>/`.
@@ -105,7 +105,7 @@ Python users can pass the same build arguments to `python3 scripts/build.py`.
 ### Cross-architecture runs and debugging
 
 Use `doctor` to check the compiler and SDK. Build the executable before starting the debugger.
-On a Linux host, it starts QEMU user mode automatically for a different CPU.
+On a Linux host, `scripts/runtime.py` starts QEMU user mode automatically for a different CPU.
 
 ```sh
 ./build.sh doctor aarch64-linux-clang
@@ -127,7 +127,7 @@ To copy, build and debug in one command, run
 
 Set `--sysroot <dir>` when the guest libraries are separate from the compiler
 sysroot. `--qemu-user` also emulates a matching Linux CPU. `--runner <command>` selects a launcher such as Wine. The project has no registered runtime
-tests, so `check` still builds the test without running it.
+tests, so `check` still builds `MemoryPageCommitTest` without running it.
 
 To attach a debugger in a second terminal, pass `--socket <new path>` to the runtime CLI. The command prints the socket and the executable path. Break at `main`
 to inspect the program before it allocates pages. For measurements of physical
